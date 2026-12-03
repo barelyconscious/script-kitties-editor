@@ -132,7 +132,7 @@ describe("GAME_API merged surface coverage", () => {
   it("includes the full SpellSchool enum values", () => {
     const dt = top("SpellSchool");
     const values = (dt?.members ?? []).map((m) => m.name);
-    for (const v of ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "TECHNICAL"]) {
+    for (const v of ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "SHADOW"]) {
       expect(values).toContain(v);
     }
   });

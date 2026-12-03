@@ -470,10 +470,10 @@ const enums = (): ApiItem[] => [
         detail: "SpellSchool",
       },
       {
-        name: "TECHNICAL",
+        name: "SHADOW",
         type: "constant",
-        documentation: "Technical damage.",
-        insertText: "SpellSchool.TECHNICAL",
+        documentation: "Shadow damage.",
+        insertText: "SpellSchool.SHADOW",
         detail: "SpellSchool",
       },
     ],
@@ -1055,15 +1055,15 @@ const coreTypes = (): ApiItem[] => [
         detail: "double",
       },
       {
-        name: "technicalDamage",
+        name: "shadowDamage",
         type: "property",
-        documentation: "The technical damage stat.",
+        documentation: "The shadow damage stat.",
         detail: "double",
       },
       {
-        name: "technicalDefense",
+        name: "shadowDefense",
         type: "property",
-        documentation: "The technical defense stat.",
+        documentation: "The shadow defense stat.",
         detail: "double",
       },
     ],
@@ -2252,30 +2252,6 @@ const gameTypes = (): ApiItem[] => [
         documentation: "The species base abilities.",
         detail: "Ability[]",
       },
-      {
-        name: "minLevel",
-        type: "property",
-        documentation: "The species minimum spawn level.",
-        detail: "int",
-      },
-      {
-        name: "maxLevel",
-        type: "property",
-        documentation: "The species maximum spawn level.",
-        detail: "int",
-      },
-      {
-        name: "rarity",
-        type: "property",
-        documentation: "The species rarity name.",
-        detail: "string",
-      },
-      {
-        name: "biomes",
-        type: "property",
-        documentation: "The biomes the species spawns in.",
-        detail: "string[]",
-      },
     ],
   },
 ];
@@ -3143,28 +3119,6 @@ const systemTypes = (): ApiItem[] => [
     members: [{ name: "cancel", type: "method", documentation: "Cancels the timer." }],
   },
   {
-    name: "RandomCreatureProps",
-    type: "object",
-    documentation:
-      "Props for RNG.GetRandomCreature. Construct with RandomCreatureProps.new(minLevel, maxLevel, biome).",
-    members: [
-      { name: "minLevel", type: "property", documentation: "Minimum level.", detail: "int" },
-      { name: "maxLevel", type: "property", documentation: "Maximum level.", detail: "int" },
-      { name: "biome", type: "property", documentation: "The biome.", detail: "Biome" },
-      {
-        name: "new",
-        type: "function",
-        documentation: "Constructs RandomCreatureProps.",
-        args: [
-          { name: "minLevel", type: "int" },
-          { name: "maxLevel", type: "int" },
-          { name: "biome", type: "Biome" },
-        ],
-        returns: { type: "RandomCreatureProps" },
-      },
-    ],
-  },
-  {
     name: "RandomItemProps",
     type: "object",
     tags: ["items"],
@@ -3295,6 +3249,17 @@ const globals = (): ApiItem[] => [
     documentation: "Returns the ability with the given id.",
     args: [{ name: "id", type: "string" }],
     returns: { type: "Ability" },
+  },
+  {
+    name: "NewCreature",
+    type: "function",
+    documentation:
+      "Creates a new creature of the given species at the given level (default 1). Returns nil and logs an error for an unknown id.",
+    args: [
+      { name: "id", type: "string" },
+      { name: "level", type: "int" },
+    ],
+    returns: { type: "Creature" },
   },
   {
     name: "GetItemById",
@@ -3481,13 +3446,6 @@ const globals = (): ApiItem[] => [
     type: "library",
     documentation: "Random content generation.",
     members: [
-      {
-        name: "GetRandomCreature",
-        type: "function",
-        documentation: "Returns a random creature for the given props.",
-        args: [{ name: "props", type: "RandomCreatureProps" }],
-        returns: { type: "Creature" },
-      },
       {
         name: "GetRandomItem",
         type: "function",

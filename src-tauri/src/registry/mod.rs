@@ -171,7 +171,7 @@ fn default_spell_schools() -> Vec<RegistryEntry> {
         entry("ELECTRIC", "Electric damage."),
         entry("POISON", "Poison damage."),
         entry("FROST", "Frost damage."),
-        entry("TECHNICAL", "Technical damage."),
+        entry("SHADOW", "Shadow damage."),
     ]
 }
 

@@ -191,8 +191,8 @@
       "description": "Frost damage."
     },
     {
-      "value": "TECHNICAL",
-      "description": "Technical damage."
+      "value": "SHADOW",
+      "description": "Shadow damage."
     }
   ],
   "creatureRarities": [

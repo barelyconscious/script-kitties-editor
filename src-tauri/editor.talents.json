@@ -386,7 +386,7 @@
           "y": 180,
           "type": "minor",
           "title": "Warlock Gate",
-          "text": "+2 Technical Damage, +2 Attack.",
+          "text": "+2 Shadow Damage, +2 Attack.",
           "tint": "red",
           "start": false,
           "startName": ""
@@ -2101,8 +2101,8 @@
           "x": -120,
           "y": 340,
           "type": "minor",
-          "title": "Technical Damage",
-          "text": "+3 Technical Damage",
+          "title": "Shadow Damage",
+          "text": "+3 Shadow Damage",
           "tint": "red",
           "start": false,
           "startName": ""
@@ -2135,7 +2135,7 @@
           "y": 560,
           "type": "notable",
           "title": "Malware",
-          "text": "+15% technical damage.",
+          "text": "+15% shadow damage.",
           "tint": "red",
           "start": false,
           "startName": ""
@@ -2145,8 +2145,8 @@
           "x": -300,
           "y": 640,
           "type": "minor",
-          "title": "Technical Damage",
-          "text": "+3 Technical Damage",
+          "title": "Shadow Damage",
+          "text": "+3 Shadow Damage",
           "tint": "red",
           "start": false,
           "startName": ""
@@ -2200,8 +2200,8 @@
           "x": -180,
           "y": 560,
           "type": "minor",
-          "title": "Technical Damage",
-          "text": "+3 Technical Damage",
+          "title": "Shadow Damage",
+          "text": "+3 Shadow Damage",
           "tint": "red",
           "start": false,
           "startName": ""
@@ -2223,7 +2223,7 @@
           "y": 700,
           "type": "notable",
           "title": "Firewall",
-          "text": "+8 Technical Defense, +6 Defense.",
+          "text": "+8 Shadow Defense, +6 Defense.",
           "tint": "red",
           "start": false,
           "startName": ""

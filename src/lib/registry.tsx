@@ -74,7 +74,7 @@ export const DEFAULT_REGISTRY: Registry = {
   abilityShapes: ["POINT", "SPHERE", "CONE", "SELF"].map(v),
   rarities: ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "UNIQUE"].map(v),
   biomes: ["DESERT", "FOREST", "MOUNTAINS", "PLAINS", "SWAMP"].map(v),
-  spellSchools: ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "TECHNICAL"].map(v),
+  spellSchools: ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "SHADOW"].map(v),
   creatureRarities: ["COMMON", "UNCOMMON", "RARE", "MYTHIC"].map(v),
   surfaces: ["BURNING", "WET", "ELECTRIFIED", "POISONED", "FROZEN"].map(v),
 };

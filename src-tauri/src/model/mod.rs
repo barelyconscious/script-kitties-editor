@@ -200,6 +200,12 @@ pub struct Creature {
     // creatures.json entries deserialize and script-less round-trips stay clean.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rarity: String,
+    // The creature's home discipline (a Discipline name such as `ROGUE`), which the
+    // game reads from creatures.json for talents (E9-2). Optional and skipped when
+    // empty for the same reason as `animation_group`: the DAL rewrites the whole
+    // file, so an unmodelled key would be dropped from every creature on save.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub home_discipline: String,
     // Stat values are `serde_json::Number`, not `i32`, so creature stats and
     // per-level gains can be fractional (e.g. a 0.5 gain). Number preserves the
     // JSON representation as sent: a whole value stays an integer (`12`), only an

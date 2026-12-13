@@ -20,6 +20,9 @@ export type Creature = {
   aiController: string;
   /** Gacha rarity (a Registry `creatureRarities` value). Empty when unset. */
   rarity: string;
+  /** Home discipline (a Discipline name, e.g. `ROGUE`) the game uses for talents.
+   *  Kept so saving a creature doesn't drop it; no form field yet. */
+  homeDiscipline?: string;
   baseStats: Record<string, number>;
   baseAbilities: string[];
   statGainsPerLevel: Record<string, number>;

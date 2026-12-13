@@ -72,7 +72,7 @@ export function typeStem(type: GameObjectType, id: string): string {
 export const ABILITY_SCRIPT_TEMPLATE = `return function()
     return {
         actions = {
-            doDamage(1.0, SpellSchool.PHYSICAL)
+            DoDamage(1.0, SpellSchool.PHYSICAL)
         }
     }
 end\r\n`;
@@ -346,6 +346,9 @@ const ARENA_SURFACE_DESCRIPTOR: CreationDescriptor<ArenaSurface> = {
     sprite: `${surfaceStem(id)}.png`,
     script: script ?? `${surfaceStem(id)}.lua`,
     description: "",
+    // New surfaces start HARMFUL so danger-avoiding movement steers around them
+    // until someone tags them otherwise.
+    tags: ["HARMFUL"],
   }),
   save: saveArenaSurface,
 };

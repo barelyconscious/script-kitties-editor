@@ -9,6 +9,10 @@ export type Effect = {
   script: string;
   description: string;
   tags: string[];
+  // Optional engine fields with no form field yet; kept so a save round-trips
+  // them (see the Rust `Effect` model).
+  stacking?: string;
+  maxStacks?: number;
 };
 
 // SINGLE SOURCE OF TRUTH for the effect edit schema. Consumed by both the Data

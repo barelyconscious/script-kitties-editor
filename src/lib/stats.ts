@@ -1,10 +1,10 @@
 import {
   Clover,
-  Cog,
   Droplet,
   Flame,
   Heart,
   type LucideIcon,
+  Moon,
   Shield,
   Skull,
   Snowflake,
@@ -38,8 +38,8 @@ export const STAT_META: Record<string, { label: string; Icon: LucideIcon; color:
   electricDefense: { label: "Electric Defense", Icon: Shield, color: "text-amber-300" },
   poisonDamage: { label: "Poison Damage", Icon: Skull, color: "text-green-500" },
   poisonDefense: { label: "Poison Defense", Icon: Shield, color: "text-emerald-400" },
-  technicalDamage: { label: "Technical Damage", Icon: Cog, color: "text-zinc-400" },
-  technicalDefense: { label: "Technical Defense", Icon: Shield, color: "text-zinc-300" },
+  shadowDamage: { label: "Shadow Damage", Icon: Moon, color: "text-purple-400" },
+  shadowDefense: { label: "Shadow Defense", Icon: Shield, color: "text-purple-300" },
 };
 
 /** All known stat keys, in canonical display order. */
@@ -65,8 +65,8 @@ export const CREATURE_STATS = [
   "electricDefense",
   "poisonDamage",
   "poisonDefense",
-  "technicalDamage",
-  "technicalDefense",
+  "shadowDamage",
+  "shadowDefense",
 ];
 
 /** Human label for a stat key, falling back to the raw key. */

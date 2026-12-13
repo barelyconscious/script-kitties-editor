@@ -91,6 +91,15 @@ pub struct Effect {
     pub script: String,
     pub description: String,
     pub tags: Vec<String>,
+    /// What reapplying the effect does: "replace", "refresh", "extend" or
+    /// "stack" (the engine's `CreatureEffectDataTable::ParseStacking` validates
+    /// it; absent means replace). Optional so an effect without it saves without
+    /// it, and so editing any effect keeps another effect's policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stacking: Option<String>,
+    /// With `stacking: "stack"`, the most stacks a copy holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_stacks: Option<u32>,
 }
 
 /// One combat **arena surface** (`Data/arena_surfaces.json`) — a battlefield tile
@@ -113,6 +122,10 @@ pub struct ArenaSurface {
     pub description: String,
     pub sprite: String,
     pub script: String,
+    /// Combat tags (`HARMFUL`, `HELPFUL`, …). Movement that avoids danger (Pounce's
+    /// landing) skips `HARMFUL` surfaces; a surface without tags is neutral.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]

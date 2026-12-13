@@ -14,7 +14,7 @@ The GUI editor lives as a new tool in the navrail (the icon signifies this is fo
 
 ## Current state — what shipped
 
-> **Status: the MVP described in this document is built and merged to `main` (editor-side; the consuming C++ runtime is not yet written — see the runtime note below).** This section is the fast orientation for a fresh session; the rest of the document is the design reasoning behind each decision. Where the shipped behavior refined an earlier design call, the relevant section is annotated (look for **SUPERSEDED** banners).
+> **Status: the MVP described in this document is built and merged to `main` (editor-side).** The consuming C++ runtime exists in `worlds-cpp` (`XGUI.cpp`, `GUILoader.cpp`, `XScene.cpp`) and several screens ship on it. There is **one** runtime. "v2" names its next direction, which is still being defined (2026-12-09), not a separate runtime. The runtime adopts the semantics in this document incrementally, so where this document and the runtime disagree (for example nested `layer` z-order, or `forEach`), check the runtime code for what is live today. Statements below that the runtime "is not yet written" (e.g. the 2026-06-16 verification note) are historical. This section is the fast orientation for a fresh session; the rest of the document is the design reasoning behind each decision. Where the shipped behavior refined an earlier design call, the relevant section is annotated (look for **SUPERSEDED** banners).
 
 What a new session should know up front:
 

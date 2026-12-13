@@ -18,6 +18,8 @@ export type ArenaSurface = {
   sprite: string;
   script: string;
   description: string;
+  /** Combat tags; movement that avoids danger skips `HARMFUL` surfaces. */
+  tags: string[];
 };
 
 /** The raw wire shape exchanged with the backend (`kind`-keyed). */
@@ -27,6 +29,8 @@ type ArenaSurfaceWire = {
   description: string;
   sprite: string;
   script: string;
+  /** Missing means no tags (a neutral surface), as in the engine. */
+  tags?: string[];
 };
 
 const toEntity = (w: ArenaSurfaceWire): ArenaSurface => ({
@@ -35,6 +39,7 @@ const toEntity = (w: ArenaSurfaceWire): ArenaSurface => ({
   sprite: w.sprite,
   script: w.script,
   description: w.description,
+  tags: w.tags ?? [],
 });
 
 const toWire = (s: ArenaSurface): ArenaSurfaceWire => ({
@@ -43,6 +48,7 @@ const toWire = (s: ArenaSurface): ArenaSurfaceWire => ({
   description: s.description,
   sprite: s.sprite,
   script: s.script,
+  tags: s.tags,
 });
 
 // SINGLE SOURCE OF TRUTH for the arena-surface edit schema. Consumed by both the
@@ -55,6 +61,7 @@ export const ARENA_SURFACE_FIELDS: EntityField<ArenaSurface>[] = [
   { key: "sprite", label: "Sprite", kind: "sprite" },
   { key: "script", label: "Script", kind: "text" },
   { key: "description", label: "Description", kind: "textarea", full: true },
+  { key: "tags", label: "Tags", kind: "tags", optionsFrom: "combatTags", full: true },
 ];
 
 export async function loadArenaSurfaces(): Promise<ArenaSurface[]> {

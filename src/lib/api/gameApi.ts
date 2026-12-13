@@ -654,6 +654,22 @@ const enums = (): ApiItem[] => [
         detail: "CombatAction",
       },
       {
+        name: "MODIFY_AP",
+        type: "constant",
+        documentation:
+          "Changes a creature's current AP by `amount` (fractional or negative), kept within 0 and its max AP. Built by the ModifyAP(amount, selector) helper.",
+        insertText: "CombatAction.MODIFY_AP",
+        detail: "CombatAction",
+      },
+      {
+        name: "SHIELD",
+        type: "constant",
+        documentation:
+          "Adds `amount` to the target's shield pool, which absorbs damage after incoming modifiers and before health. One pool per creature: `cap` (optional) stops this shield raising the pool past that total, and the pool lasts as long as the longest `duration` added (in the target's turn starts; leave it out for the whole battle). Scales with effectiveness and effect stacks like a heal. Built by the Shield(amount, duration, selector, cap) helper.",
+        insertText: "CombatAction.SHIELD",
+        detail: "CombatAction",
+      },
+      {
         name: "SET_ARENA_EFFECT",
         type: "constant",
         documentation: "Places an arena effect over an area.",
@@ -690,8 +706,29 @@ const enums = (): ApiItem[] => [
       {
         name: "amount",
         type: "property",
-        documentation: "The amount (damage/healing).",
+        documentation: "The amount (damage/healing, the AP change for MODIFY_AP, or the shield points for SHIELD).",
         detail: "double",
+      },
+      {
+        name: "percentOfMaxHealth",
+        type: "property",
+        documentation:
+          "DAMAGE / HEAL: a fraction (0.1 = 10%) of the target's max health, added to `amount` before modifiers. Use SELECT_CASTER for an HP cost on yourself.",
+        detail: "double",
+      },
+      {
+        name: "percentOfLastDamage",
+        type: "property",
+        documentation:
+          "DAMAGE / HEAL: a fraction of the health the last damage took (overkill doesn't count), added to `amount` before modifiers. In a hit hook (onHitDealt, onHitReceived) that's the damage hit that fired it, and 0 in a hook fired by anything else; in an ability's actions, the latest damage those actions dealt. 0 if none.",
+        detail: "double",
+      },
+      {
+        name: "count",
+        type: "property",
+        documentation:
+          "REMOVE_EFFECT / DISPEL_EFFECT: remove at most this many matching effects, oldest first. Leave it out to remove every match.",
+        detail: "int",
       },
       {
         name: "spellSchool",
@@ -703,14 +740,20 @@ const enums = (): ApiItem[] => [
         name: "effect",
         type: "property",
         documentation:
-          "The effect (name or object) for APPLY_EFFECT / REMOVE_EFFECT / SET_ARENA_EFFECT.",
-        detail: "string | CreatureEffect | ArenaEffect",
+          "The effect id or name for APPLY_EFFECT / REMOVE_EFFECT / DISPEL_EFFECT (a string; an effect object is rejected), or the arena effect for SET_ARENA_EFFECT. REMOVE_EFFECT / DISPEL_EFFECT can match by tag with `removeTag` instead.",
+        detail: "string | ArenaEffect",
       },
       {
         name: "duration",
         type: "property",
-        documentation: "The effect duration, in turns.",
+        documentation: "The effect duration, in turns. SHIELD: how many of the target's turn starts the shield lasts; leave it out for the whole battle.",
         detail: "int",
+      },
+      {
+        name: "cap",
+        type: "property",
+        documentation: "SHIELD: the pool total this shield won't raise the target's shield past. Leave it out for no cap.",
+        detail: "double",
       },
       {
         name: "position",
@@ -1275,6 +1318,12 @@ const gameTypes = (): ApiItem[] => [
         detail: "double",
       },
       {
+        name: "shield",
+        type: "property",
+        documentation: "The shield pool's current points (read-only; 0 when none).",
+        detail: "double",
+      },
+      {
         name: "explicitlySetPosition",
         type: "method",
         documentation: "Sets the position without triggering movement side effects.",
@@ -1703,7 +1752,7 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "tags",
         type: "property",
-        documentation: "The tags of the biogram.",
+        documentation: "The tags of the biogram (biograms.json). They decide which abilities it fits only when its script has no `requires` block.",
         detail: "string[]",
       },
       {
@@ -1854,7 +1903,7 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "acceptsBiogram",
         type: "method",
-        documentation: "Whether the attack accepts the given biogram (StoredBiogram or Biogram).",
+        documentation: "Whether the attack accepts the given biogram (StoredBiogram or Biogram). The biogram script's `requires = { anyTags = { ... } }` lists tags the ability needs one of and `excludes = { anyTags = { ... } }` tags it must not carry; without `requires`, the biogram fits abilities sharing one of its tags. A malformed `requires` or `excludes` fits nothing and warns at load.",
         args: [{ name: "biogram", type: "Biogram" }],
         returns: { type: "bool" },
       },

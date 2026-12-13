@@ -346,6 +346,9 @@ const ARENA_SURFACE_DESCRIPTOR: CreationDescriptor<ArenaSurface> = {
     sprite: `${surfaceStem(id)}.png`,
     script: script ?? `${surfaceStem(id)}.lua`,
     description: "",
+    // New surfaces start HARMFUL so danger-avoiding movement steers around them
+    // until someone tags them otherwise.
+    tags: ["HARMFUL"],
   }),
   save: saveArenaSurface,
 };

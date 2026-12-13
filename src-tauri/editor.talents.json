@@ -521,7 +521,8 @@
           "text": "Knocking out an enemy refunds 3 AP. -15% maximum health.",
           "tint": "red",
           "start": false,
-          "startName": ""
+          "startName": "",
+          "script": "keystone_contract_killer.lua"
         },
         {
           "id": "n48",
@@ -895,7 +896,8 @@
           "text": "After using a Trickster ability, teleport up to 2 tiles for free. Trickster abilities cost +1 AP.",
           "tint": "teal",
           "start": false,
-          "startName": ""
+          "startName": "",
+          "script": "keystone_glitch_in_the_matrix.lua"
         },
         {
           "id": "n84",
@@ -1082,7 +1084,8 @@
           "text": "Take 30% of the damage dealt to adjacent allies in their place. +30% maximum health. Moving costs 50% more AP.",
           "tint": "amber",
           "start": false,
-          "startName": ""
+          "startName": "",
+          "script": "keystone_bulwark.lua"
         },
         {
           "id": "n102",
@@ -1269,7 +1272,8 @@
           "text": "Once per battle, the first ally reduced to 0 health is left at 1 instead. Paladin abilities cost +1 AP.",
           "tint": "rose",
           "start": false,
-          "startName": ""
+          "startName": "",
+          "script": "keystone_aegis_protocol.lua"
         },
         {
           "id": "n120",

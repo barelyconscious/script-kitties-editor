@@ -13,6 +13,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import {
+  FileOutput,
   Hammer,
   Loader2,
   type LucideIcon,
@@ -35,7 +36,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useGameTags } from "@/lib/gameTags";
 import { setPreference } from "@/lib/preferences";
+import { useRegistry } from "@/lib/registry";
+import { buildTalentExport, type ExportProblem } from "@/lib/talentExport";
 import {
   addNode,
   addNote,
@@ -114,9 +118,19 @@ const isField = (t: EventTarget | null) => {
     (el.tagName === "INPUT" ||
       el.tagName === "TEXTAREA" ||
       el.tagName === "SELECT" ||
-      el.isContentEditable)
+      el.isContentEditable ||
+      // The inspector's Radix selects: typeahead keys there (1, 2, n, …) are
+      // meant for the open list, not the canvas shortcuts.
+      !!el.closest?.('[role="combobox"],[role="listbox"]'))
   );
 };
+
+/** Up to 15 export problems or warnings as alert lines. */
+function listProblems(items: ExportProblem[]): string {
+  const lines = items.slice(0, 15).map((p) => `• ${p.nodeName} (${p.nodeId}): ${p.message}`);
+  if (items.length > lines.length) lines.push(`…and ${items.length - lines.length} more`);
+  return lines.join("\n");
+}
 
 export type TalentTreesProps = {
   /** Whether this is the FOREGROUND tool (the page stays mounted; shortcuts only fire when active). */
@@ -131,6 +145,9 @@ export default function TalentTrees({ active = false, listCollapsed = false }: T
   const [savedText, setSavedText] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const { registry } = useRegistry();
+  const gameTags = useGameTags();
 
   const [treeId, setTreeIdState] = useState<string | null>(null);
   const [mode, setMode] = useState<TalentMode>("build");
@@ -275,6 +292,48 @@ export default function TalentTrees({ active = false, listCollapsed = false }: T
       setSaving(false);
     }
   }, [dirty, saving, docText, toast]);
+
+  // Exports the open tree as shown (saved or not): the export reads the live
+  // document, and the editor file is saved separately with Save.
+  const exportTree = useCallback(async () => {
+    if (!treeId || exporting) return;
+    setExporting(true);
+    try {
+      // Same lookup as the inspector's script hint: null means the game's
+      // asset manifest has no such script.
+      const names = new Set<string>();
+      for (const n of flattenTree(doc, treeId).nodes.values()) if (n.script) names.add(n.script);
+      const known = new Set<string>();
+      for (const name of names)
+        if ((await invoke<number | null>("get_script_mtime", { name })) !== null) known.add(name);
+      const r = buildTalentExport(doc, treeId, registry, {
+        knownTags: gameTags,
+        scriptExists: (name) => known.has(name),
+      });
+      if (r.problems.length) {
+        const n = r.problems.length;
+        window.alert(
+          `Not exported: ${n} problem${n > 1 ? "s" : ""} the game would reject.\n\n${listProblems(r.problems)}`,
+        );
+        return;
+      }
+      if (
+        r.warnings.length &&
+        !window.confirm(
+          `Export anyway? These load, but may be typos:\n\n${listProblems(r.warnings)}`,
+        )
+      ) {
+        return;
+      }
+      const path = await invoke<string>("export_talents", { contents: JSON.stringify(r.file) });
+      const empty = r.emptyNodes ? `, ${r.emptyNodes} without modifiers yet` : "";
+      toast(`Exported ${r.file.nodes.length} nodes${empty} to ${path}`);
+    } catch (e) {
+      toast(`Export failed: ${e}`);
+    } finally {
+      setExporting(false);
+    }
+  }, [doc, treeId, registry, gameTags, exporting, toast]);
 
   const addNodeAt = (x: number, y: number, linkFrom?: string | null) => {
     const t = currentTree();
@@ -694,6 +753,21 @@ export default function TalentTrees({ active = false, listCollapsed = false }: T
             {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
             Save
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!tree || exporting}
+            onClick={() => void exportTree()}
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            title="Write this tree to the game's Data/talents.json"
+          >
+            {exporting ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <FileOutput className="size-3.5" />
+            )}
+            Export
+          </Button>
         </div>
 
         {tree ? (
@@ -729,6 +803,7 @@ export default function TalentTrees({ active = false, listCollapsed = false }: T
                 selection={selection}
                 preview={preview}
                 actions={actions}
+                gameTags={gameTags}
               />
             </aside>
           </div>

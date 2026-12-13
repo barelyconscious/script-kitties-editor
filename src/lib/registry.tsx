@@ -33,6 +33,25 @@ export type Registry = {
   creatureRarities: RegistryEntry[];
   /** Arena-surface kinds (uppercase tokens) chosen when authoring a surface. */
   surfaces: RegistryEntry[];
+  // Talent modifier enums. Each mirrors a Lua enum the game registers
+  // (CombatLuaRegistration.cpp, ScriptLibraryDataTypes.cpp), named in the
+  // comment, so exported talents.json names resolve in the game.
+  /** `CombatMod` flags. */
+  combatMods: RegistryEntry[];
+  /** `Scale` (PERCENT left out: the game converts it with a legacy warning). */
+  modScales: RegistryEntry[];
+  /** `Cond` kinds the game evaluates today. */
+  modConditions: RegistryEntry[];
+  /** `Discipline`. */
+  disciplines: RegistryEntry[];
+  /** `Stats`, for CREATURE_STAT modifiers. */
+  creatureStats: RegistryEntry[];
+  /** `Relation`, for TARGET_RELATION conditions. */
+  targetRelations: RegistryEntry[];
+  /** `Trigger`, for TRIGGER conditions. */
+  combatTriggers: RegistryEntry[];
+  /** `Subject`, a condition's subject. */
+  condSubjects: RegistryEntry[];
 };
 
 export type RegistryEnumKey = keyof Registry;
@@ -77,6 +96,90 @@ export const DEFAULT_REGISTRY: Registry = {
   spellSchools: ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "SHADOW"].map(v),
   creatureRarities: ["COMMON", "UNCOMMON", "RARE", "MYTHIC"].map(v),
   surfaces: ["BURNING", "WET", "ELECTRIFIED", "POISONED", "FROZEN"].map(v),
+  combatMods: [
+    "ABILITY_AP_COST",
+    "ABILITY_MAX_NUM_CREATURE_TARGETS",
+    "ABILITY_MAX_NUM_GROUND_TARGETS",
+    "ABILITY_RADIUS",
+    "ABILITY_RANGE",
+    "ABILITY_SHAPE",
+    "ABILITY_REPEAT_CAST",
+    "ABILITY_AUTO_SELECT_ADDITIONAL_TARGETS",
+    "CREATURE_MOVE_AP_COST",
+    "CREATURE_STAT",
+    "CREATURE_RESTRAINT_CAST_ABILITY",
+    "CREATURE_RESTRAINT_MOVEMENT",
+    "SPELL_SCHOOL_CONVERSION",
+    "SPELL_SCHOOL_CONVERSION_DROP_REMAINDER",
+    "DAMAGE_DONE",
+    "DAMAGE_TAKEN",
+    "HEALING_DONE",
+    "HEALING_TAKEN",
+    "ABILITY_HP_COST",
+    "ABILITY_MIN_RANGE",
+    "ABILITY_DISCIPLINE_OVERRIDE",
+    "EFFECT_DURATION",
+    "EFFECT_STRENGTH",
+    "EFFECT_CHANCE",
+    "SURFACE_DURATION",
+    "STATUS_RESIST",
+    "SHIELD_ON_OVERHEAL",
+    "CREATURE_MAX_AP",
+    "CREATURE_AP_RECOVERY",
+  ].map(v),
+  modScales: ["FLAT", "INCREASED", "MORE", "OVERRIDE"].map(v),
+  modConditions: [
+    "ELEMENT",
+    "DISCIPLINE",
+    "ABILITY_TAG",
+    "TARGET_RELATION",
+    "HEALTH_BELOW",
+    "HEALTH_ABOVE",
+    "HAS_EFFECT",
+    "HAS_EFFECT_TAG",
+    "DISTANCE_AT_MOST",
+    "DISTANCE_AT_LEAST",
+    "TRIGGER",
+    "MOVED_THIS_TURN",
+    "CHANCE",
+  ].map(v),
+  disciplines: [
+    "MERCENARY",
+    "ROGUE",
+    "TRICKSTER",
+    "CRUSADER",
+    "PALADIN",
+    "CLERIC",
+    "DIVINER",
+    "SORCERER",
+    "NECROMANCER",
+    "WARLOCK",
+  ].map(v),
+  creatureStats: [
+    "HEALTH",
+    "MAX_HEALTH",
+    "ATTACK",
+    "DEFENSE",
+    "SPEED",
+    "LUCK",
+    "FIRE_DAMAGE",
+    "FIRE_DEFENSE",
+    "WATER_DAMAGE",
+    "WATER_DEFENSE",
+    "FROST_DAMAGE",
+    "FROST_DEFENSE",
+    "ELECTRIC_DAMAGE",
+    "ELECTRIC_DEFENSE",
+    "POISON_DAMAGE",
+    "POISON_DEFENSE",
+    "SHADOW_DAMAGE",
+    "SHADOW_DEFENSE",
+  ].map(v),
+  targetRelations: ["FRIENDLY", "ENEMY", "SELF"].map(v),
+  combatTriggers: ["HIT", "PERIODIC_EFFECT", "PROC", "REFLECT", "REDIRECT", "REPEAT", "COST"].map(
+    v,
+  ),
+  condSubjects: ["CASTER", "TARGET"].map(v),
 };
 
 /**

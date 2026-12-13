@@ -56,6 +56,25 @@ const SECTIONS: { key: RegistryEnumKey; title: string; blurb: string; readOnly?:
     blurb: "Referenced by Lua scripts. Fixed by the game.",
     readOnly: true,
   },
+  // Talent modifier enums: the exact Lua enum names the game resolves when it
+  // loads talents.json, so they're reference-only here.
+  ...(
+    [
+      ["combatMods", "Combat Mods", "CombatMod"],
+      ["modScales", "Modifier Scales", "Scale"],
+      ["modConditions", "Modifier Conditions", "Cond"],
+      ["disciplines", "Disciplines", "Discipline"],
+      ["creatureStats", "Creature Stats", "Stats"],
+      ["targetRelations", "Target Relations", "Relation"],
+      ["combatTriggers", "Combat Triggers", "Trigger"],
+      ["condSubjects", "Condition Subjects", "Subject"],
+    ] as const
+  ).map(([key, title, luaEnum]) => ({
+    key,
+    title,
+    blurb: `Talent modifiers. The game's ${luaEnum} enum. Fixed by the game.`,
+    readOnly: true,
+  })),
 ];
 
 /**

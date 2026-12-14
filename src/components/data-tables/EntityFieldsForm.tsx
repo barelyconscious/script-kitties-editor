@@ -55,12 +55,13 @@ export type EntityField<T> = {
  * current `value` and decide what happens on change. `disabled` greys out every
  * field (e.g. while a save is in flight).
  */
-export function EntityFieldsForm<T extends { id: string }>({
+export function EntityFieldsForm<T extends object>({
   fields,
   value,
   onChange,
   disabled = false,
   fill = false,
+  idPrefix = "field",
 }: {
   fields: EntityField<T>[];
   value: T;
@@ -73,6 +74,9 @@ export function EntityFieldsForm<T extends { id: string }>({
    * full pane height (the pane already provides the scroll container).
    */
   fill?: boolean;
+  /** Prefix for the controls' DOM ids. Set it when several forms render at
+   *  once (e.g. one per modifier) so label `htmlFor`s stay unique. */
+  idPrefix?: string;
 }) {
   // Portal target for nested pickers (sprite picker). Pointing their popovers
   // here — inside this subtree — keeps them within the surrounding scroll-lock
@@ -97,11 +101,11 @@ export function EntityFieldsForm<T extends { id: string }>({
               key={field.key}
               className={cn("flex flex-col gap-1.5", field.full && "col-span-2")}
             >
-              <Label htmlFor={`field-${field.key}`} className="text-xs">
+              <Label htmlFor={`${idPrefix}-${field.key}`} className="text-xs">
                 {field.label}
               </Label>
               <FieldControl
-                id={`field-${field.key}`}
+                id={`${idPrefix}-${field.key}`}
                 field={field}
                 value={fieldValue}
                 setValue={setValue}
@@ -120,7 +124,7 @@ export function EntityFieldsForm<T extends { id: string }>({
   );
 }
 
-function FieldControl<T extends { id: string }>({
+function FieldControl<T extends object>({
   id,
   field,
   value,

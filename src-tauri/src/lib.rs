@@ -16,7 +16,7 @@ use crate::commands::items::{get_items, save_item};
 use crate::commands::packs::{get_packs, save_pack};
 use crate::commands::palette::{get_palette, save_palette};
 use crate::commands::registry::{get_registry, save_registry};
-use crate::commands::talents::{get_talents, save_talents};
+use crate::commands::talents::{export_talents, get_talents, save_talents};
 use crate::commands::scripts::{
     create_script, get_data_mtimes, get_script, get_script_mtime, open_script_in_vscode,
     save_script,
@@ -241,6 +241,7 @@ pub fn run() {
             save_registry,
             get_talents,
             save_talents,
+            export_talents,
             get_sprite,
             list_sprites,
             update_asset_manifest,

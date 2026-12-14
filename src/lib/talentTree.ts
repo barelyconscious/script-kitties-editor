@@ -12,6 +12,7 @@
  */
 
 import { clampScale, type ViewTransform } from "@/lib/guiGeometry";
+import { normModifier, serializeModifier, type TalentModifier } from "@/lib/talentModifiers";
 
 // ---------------------------------------------------------------------------
 // Model
@@ -52,6 +53,13 @@ export type TalentNode = {
   tint: TintName;
   start: boolean;
   startName: string;
+  /** A `Discipline` enum name (`ROGUE`), or "" for none. */
+  discipline: string;
+  /** Exported to talents.json grouped into the game's script blocks. */
+  modifiers: TalentModifier[];
+  /** Logical asset name of a keystone's Lua script (`keystone_bulwark.lua`),
+   *  or "" for none. Only keystones show the field. */
+  script: string;
 };
 
 export type TalentNote = { id: string; x: number; y: number; text: string; size: NoteSize };
@@ -109,6 +117,23 @@ function normNode(raw: unknown): TalentNode {
     tint: (n.tint as TintName) in TINTS ? (n.tint as TintName) : "none",
     start: !!n.start,
     startName: str(n.startName),
+    discipline: str(n.discipline),
+    modifiers: arr(n.modifiers).map(normModifier),
+    script: str(n.script),
+  };
+}
+
+/** A node's on-disk form. The game-facing fields are written only when set, so
+ *  the many nodes without them don't churn the file. */
+function serializeNode(n: TalentNode) {
+  const { discipline, modifiers, script, ...base } = n;
+  return {
+    ...base,
+    x: Math.round(n.x),
+    y: Math.round(n.y),
+    ...(discipline ? { discipline } : {}),
+    ...(modifiers.length ? { modifiers: modifiers.map(serializeModifier) } : {}),
+    ...(script ? { script } : {}),
   };
 }
 
@@ -169,7 +194,7 @@ export function serializeDoc(doc: TalentDoc): string {
       name: t.name,
       kind: t.kind,
       seq: t.seq,
-      nodes: byId(t.nodes).map((n) => ({ ...n, x: Math.round(n.x), y: Math.round(n.y) })),
+      nodes: byId(t.nodes).map(serializeNode),
       edges: dedupeEdges(t.edges.map(([a, b]) => sortPair(a, b))).sort(
         (p, q) => compareIds(p[0], q[0]) || compareIds(p[1], q[1]),
       ),
@@ -574,6 +599,9 @@ export function addNode(
     tint: "none",
     start: false,
     startName: "",
+    discipline: "",
+    modifiers: [],
+    script: "",
   };
   const edges = linkFrom ? [...t.edges, sortPair(linkFrom, id)] : t.edges;
   return { tree: { ...t, nodes: [...t.nodes, node], edges }, id };

@@ -5,8 +5,9 @@ A PoE-style passive-tree editor inside Script Kitties Editor, ported from the
 named **start points**. Trees are built out of reusable **clusters** that are
 placed by reference, so tweaking a cluster updates every tree that uses it.
 
-Status: editor-only design data. The game does not read it yet, and nothing
-links to creatures yet.
+Status: the editor file is the authoring format. **Export** writes one tree to
+the game's `Data/talents.json` (see Export below); the game's loader for it is
+combat-v5 story E9-2 (worlds-cpp `design/combat-v5/modifiers_ta.md` §4.13).
 
 ## Storage
 
@@ -26,7 +27,11 @@ cluster and the trees that link into it consistent on every save.
     "seq": 12,                      // node/note/placement id counter (never reused)
     "nodes": [{ "id": "n1", "x": 0, "y": 0, "type": "minor",   // minor | notable | keystone
                 "title": "", "text": "", "tint": "none",
-                "start": false, "startName": "" }],
+                "start": false, "startName": "",
+                // game data, each written only when set:
+                "discipline": "ROGUE", "script": "keystone_x.lua",
+                "modifiers": [{ "mod": "DAMAGE_DONE", "scale": "INCREASED", "value": 0.2,
+                                "conditions": [{ "kind": "DISCIPLINE", "value": ["ROGUE"] }] }] }],
     "edges": [["n1", "n2"], ["n2", "p4/n7"]],   // undirected, sorted
     "notes": [{ "id": "n9", "x": 0, "y": 0, "text": "", "size": "m" }],
     "placements": [{ "id": "p4", "treeId": "t2", "x": 320, "y": -40 }]
@@ -96,3 +101,58 @@ star-chart canvas, and an inspector on the right.
 
 Engine: `src/lib/talentTree.ts` (pure, vitest-covered). UI:
 `src/pages/talent-trees/`.
+
+## Game data and export
+
+A node carries three game-facing fields, edited in the inspector:
+
+- **Discipline**: a `Discipline` name, or none.
+- **Modifiers**: a flat list of `{mod, stat, scale, value, conditions}`. The game
+  decides a modifier's stage from its flag (`FlagStage` in worlds-cpp
+  `CombatTypes.cpp`), so the inspector shows which block each one lands in and
+  the export groups them. Flags that need fields the inspector doesn't author
+  (shape, repeat, auto-targets, element conversion, discipline override) are
+  hidden from the picker and refused on export; use a keystone script.
+- **Script** (keystones): the Lua script's logical asset name.
+
+Every enum option comes from the Registry (`combatMods`, `modScales`,
+`modConditions`, `disciplines`, `creatureStats`, `targetRelations`,
+`combatTriggers`, `condSubjects`, plus `spellSchools` and `combatTags`), seeded
+with the names the game's Lua enums register. The eight talent lists are built
+in: shown read-only, never read from or written to `editor.registry.json`, so a
+saved file can't mask an update. Values are stored as names, never numbers. Tag
+conditions (ABILITY_TAG, HAS_EFFECT_TAG) are free-form, as in the game: they
+suggest the Registry's combat tags plus the tags abilities, effects and biograms
+already use, accept any other, and the export only warns on an unused one.
+
+**Export** (toolbar) writes the open tree to `<gameInstallPath>/Data/talents.json`
+via `export_talents`. It reads the live document, saved or not. Placed clusters
+are flattened (path-qualified ids), notes and tints are dropped. The export is
+refused, with a list, while any node has a problem the game would reject or warn
+about, including a keystone script the asset manifest doesn't list (`modifierProblems` in `src/lib/talentExport.ts`). Output is 4-space JSON in
+a fixed key order, so re-exporting unchanged data is byte-identical.
+
+```jsonc
+{
+  "version": 1,
+  "tree": "Full tree draft",
+  "nodes": [{
+    "id": "n70", "type": "notable", "name": "Opportunist", "description": "…",
+    "x": 0, "y": 0,
+    "discipline": "ROGUE",                 // optional
+    "start": true, "startName": "Adaline", // optional, start points only
+    "script": "keystone_x.lua",            // optional
+    "baseModifiers": [ … ],                // optional; Preflight flags
+    "outgoing": { "modifiers": [ … ] },    // optional
+    "incoming": { "modifiers": [ … ] }     // optional
+  }],
+  "edges": [["n11", "n12"]]                // undirected, natural id order
+}
+```
+
+A modifier is `{ "mod", "stat"? (CREATURE_STAT only), "scale"?, "value"?
+(numeric flags only), "conditions"? }`; a condition is `{ "kind", "value"?,
+"subject"? }`. Condition values: a list of names for ELEMENT, DISCIPLINE,
+TARGET_RELATION, TRIGGER (any-of masks), ABILITY_TAG, HAS_EFFECT_TAG (tags) and
+HAS_EFFECT (effect ids); a number for HEALTH_*, DISTANCE_* and CHANCE; none for
+MOVED_THIS_TURN.

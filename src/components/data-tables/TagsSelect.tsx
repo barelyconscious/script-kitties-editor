@@ -23,6 +23,8 @@ export function TagsSelect({
   onCreateOption,
   disabled,
   container,
+  normalize = normalizeToken,
+  createHint = "Creates a new tag in the registry",
 }: {
   value: string[];
   options: string[];
@@ -30,6 +32,11 @@ export function TagsSelect({
   onCreateOption?: (value: string) => void;
   disabled?: boolean;
   container?: HTMLElement | null;
+  /** Turns typed text into the stored token. Defaults to the Registry's
+   *  UPPER_SNAKE_CASE form. */
+  normalize?: (raw: string) => string;
+  /** The create row's second line, saying where a new tag goes. */
+  createHint?: string;
 }) {
   const [draft, setDraft] = useState("");
 
@@ -42,7 +49,7 @@ export function TagsSelect({
 
   // The normalized token a create action would add — shown only when it isn't
   // already a known option (creating a duplicate is meaningless).
-  const token = normalizeToken(draft);
+  const token = normalize(draft);
   const canCreate = !!onCreateOption && token !== "" && !options.some((o) => o === token);
 
   function create() {
@@ -137,9 +144,7 @@ export function TagsSelect({
                 <span>
                   Add <span className="font-medium">{token}</span>
                 </span>
-                <span className="text-muted-foreground text-xs">
-                  Creates a new tag in the registry
-                </span>
+                <span className="text-muted-foreground text-xs">{createHint}</span>
               </span>
             </button>
           )}

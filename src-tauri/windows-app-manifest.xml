@@ -1,0 +1,20 @@
+<!--
+  Windows application manifest, embedded by build.rs into every binary this
+  crate links (the app and the unit-test executables). It is tauri-build
+  2.6.2's default (src/windows-app-manifest.xml): Common Controls v6, which
+  the dialog APIs need (comctl32 TaskDialogIndirect only exists in v6).
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+        type="win32"
+        name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0"
+        processorArchitecture="*"
+        publicKeyToken="6595b64144ccf1df"
+        language="*"
+      />
+    </dependentAssembly>
+  </dependency>
+</assembly>

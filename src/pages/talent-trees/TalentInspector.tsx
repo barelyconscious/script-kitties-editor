@@ -6,11 +6,13 @@
  * placement.
  */
 
-import type { ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { type ReactNode, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useEnumValues } from "@/lib/registry";
 import {
   type Edge,
   type FlatGraph,
@@ -26,7 +28,9 @@ import {
   TINTS,
   type TintName,
 } from "@/lib/talentTree";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import { cn } from "@/lib/utils";
+import { ModifierList, NoneableSelect } from "./ModifierEditor";
 import { selectNodes, selectPlacement, type TalentMode, type TalentSelection } from "./talentTypes";
 
 export type InspectorActions = {
@@ -54,6 +58,8 @@ type Props = {
   selection: TalentSelection;
   preview: PreviewState;
   actions: InspectorActions;
+  /** Tags game data already uses, offered in modifier tag conditions. */
+  gameTags: string[];
 };
 
 export function TalentInspector(props: Props) {
@@ -191,7 +197,8 @@ function neighbours(graph: FlatGraph, id: string): string[] {
 
 // ---------------------------------------------------------------------------
 
-function NodePanel({ node, graph, actions }: Props & { node: FlatNode }) {
+function NodePanel({ node, graph, actions, gameTags }: Props & { node: FlatNode }) {
+  const disciplines = useEnumValues("disciplines");
   const adj = neighbours(graph, node.id);
   const links = (
     <Section title={`Links · ${adj.length}`}>
@@ -236,7 +243,42 @@ function NodePanel({ node, graph, actions }: Props & { node: FlatNode }) {
           <Label>Tint</Label>
           <TintPicker value={node.tint} onPick={(tint) => actions.patchNodes(ids, { tint })} />
         </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="tt-discipline">Discipline</Label>
+          <NoneableSelect
+            id="tt-discipline"
+            value={node.discipline}
+            options={disciplines}
+            noneLabel="None"
+            onChange={(discipline) => actions.patchNodes(ids, { discipline })}
+          />
+        </div>
       </Section>
+      <Section title={`Modifiers · ${node.modifiers.length}`}>
+        <Muted>
+          What the node does in combat. Exported to talents.json, grouped by the stage each flag
+          belongs to.
+        </Muted>
+        <ModifierList
+          modifiers={node.modifiers}
+          gameTags={gameTags}
+          onChange={(modifiers, soft) => actions.patchNodes(ids, { modifiers }, soft)}
+        />
+      </Section>
+      {(node.type === "keystone" || node.script) && (
+        <Section title="Keystone script">
+          <ScriptField
+            value={node.script}
+            onChange={(script) => actions.patchNodes(ids, { script }, true)}
+            onBlur={() => {
+              // Stray whitespace would fail the asset lookup (and the export).
+              if (node.script !== node.script.trim())
+                actions.patchNodes(ids, { script: node.script.trim() }, true);
+              actions.commitHistory();
+            }}
+          />
+        </Section>
+      )}
       <Section title="Start point">
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -278,6 +320,51 @@ function NodePanel({ node, graph, actions }: Props & { node: FlatNode }) {
         </Button>
       </section>
     </>
+  );
+}
+
+/** A keystone's Lua script by logical asset name, with a hint when the game's
+ *  asset manifest doesn't list it (a typo, or a script not yet created). */
+function ScriptField({
+  value,
+  onChange,
+  onBlur,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onBlur: () => void;
+}) {
+  const name = useDebouncedValue(value.trim(), 300);
+  const [found, setFound] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!name) return setFound(null);
+    let live = true;
+    // get_script_mtime is null when the manifest has no such script; it's the
+    // cheapest lookup that doesn't read the file.
+    invoke<number | null>("get_script_mtime", { name })
+      .then((m) => live && setFound(m !== null))
+      .catch(() => live && setFound(null));
+    return () => {
+      live = false;
+    };
+  }, [name]);
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor="tt-script">Script</Label>
+      <Input
+        id="tt-script"
+        value={value}
+        placeholder="e.g. keystone_bulwark.lua"
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+      />
+      {found === false ? (
+        <p className="text-destructive text-xs">No script by this name in the game's assets.</p>
+      ) : (
+        <Muted>Hooks and modifiers a keystone can't express as data live in its Lua script.</Muted>
+      )}
+    </div>
   );
 }
 

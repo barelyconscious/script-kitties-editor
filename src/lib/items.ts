@@ -9,6 +9,13 @@ export type Item = {
   script: string;
   description: string;
   itemTags: string[];
+  /** How the game casts the item as an ability (combat E11-1): AP cost, range,
+   *  radius and area shape. Only thrown items set them; absent means a free use
+   *  that reaches any creature. */
+  cost?: number;
+  range?: number;
+  radius?: number;
+  shape?: string;
 };
 
 export type ItemDrop = {
@@ -58,6 +65,11 @@ export async function saveItemRow(row: ItemRow): Promise<void> {
     script: row.script,
     description: row.description,
     itemTags: row.itemTags,
+    // Carried only when set, so items without them save unchanged.
+    ...(row.cost != null ? { cost: row.cost } : {}),
+    ...(row.range != null ? { range: row.range } : {}),
+    ...(row.radius != null ? { radius: row.radius } : {}),
+    ...(row.shape ? { shape: row.shape } : {}),
   };
   const itemDrop: ItemDrop = {
     id: row.id,
@@ -89,6 +101,10 @@ export const ITEM_FIELDS: EntityField<ItemRow>[] = [
   { key: "minLevel", label: "Min Level", kind: "number" },
   { key: "maxLevel", label: "Max Level", kind: "number" },
   { key: "script", label: "Script", kind: "text" },
+  { key: "cost", label: "AP Cost", kind: "number", step: "any" },
+  { key: "range", label: "Range", kind: "number" },
+  { key: "radius", label: "Radius", kind: "number" },
+  { key: "shape", label: "Shape", kind: "select", optionsFrom: "abilityShapes" },
   { key: "description", label: "Description", kind: "textarea", full: true },
   { key: "itemTags", label: "Item Tags", kind: "tags", optionsFrom: "itemTags", full: true },
   { key: "biomes", label: "Biomes", kind: "tags", optionsFrom: "biomes", full: true },

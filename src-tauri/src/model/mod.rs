@@ -153,6 +153,19 @@ pub struct Item {
     pub script: String,
     pub description: String,
     pub item_tags: Vec<String>,
+    // How the game casts the item as an ability (combat E11-1): AP cost, range,
+    // radius and area shape. Optional and skipped when absent, because only
+    // thrown items set them and the DAL rewrites the whole file on save, so an
+    // unmodelled key would be dropped from every item. Numbers stay
+    // serde_json::Number so `1.0` and `5` round-trip as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
 }
 
 /// An entry in `itemDropTable.json` — the loot/economy attributes for an item,

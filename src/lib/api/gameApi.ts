@@ -2820,22 +2820,10 @@ const guiTypes = (): ApiItem[] => [
         ],
       },
       {
-        name: "setPadding",
-        type: "method",
-        documentation: "Sets padding.",
-        args: [{ name: "padding", type: "int" }],
-      },
-      {
         name: "setTexture",
         type: "method",
         documentation: "Sets the background texture.",
         args: [{ name: "texture", type: "string" }],
-      },
-      {
-        name: "setTrim",
-        type: "method",
-        documentation: "Sets the widget trim.",
-        args: [{ name: "trim", type: "WidgetTrim" }],
       },
       {
         name: "setColor",
@@ -2854,12 +2842,6 @@ const guiTypes = (): ApiItem[] => [
         type: "method",
         documentation: "Sets the border color.",
         args: [{ name: "color", type: "Color" }],
-      },
-      {
-        name: "setBorderSize",
-        type: "method",
-        documentation: "Sets the border size.",
-        args: [{ name: "size", type: "int" }],
       },
       {
         name: "registerEvent",
@@ -2899,47 +2881,6 @@ const guiTypes = (): ApiItem[] => [
         type: "method",
         documentation: "Sets the font size.",
         args: [{ name: "size", type: "int" }],
-      },
-      {
-        name: "setTextAlign",
-        type: "method",
-        documentation: "Sets the text alignment.",
-        args: [{ name: "align", type: "TextAlignment" }],
-      },
-    ],
-  },
-  {
-    name: "WidgetTrim",
-    type: "object",
-    tags: ["gui"],
-    documentation:
-      "A reusable widget trim. Construct with WidgetTrim.new(borderSize, color, backgroundColor, borderColor).",
-    members: [
-      { name: "borderSize", type: "property", documentation: "The border size.", detail: "int" },
-      { name: "color", type: "property", documentation: "The foreground color.", detail: "Color" },
-      {
-        name: "backgroundColor",
-        type: "property",
-        documentation: "The background color.",
-        detail: "Color",
-      },
-      {
-        name: "borderColor",
-        type: "property",
-        documentation: "The border color.",
-        detail: "Color",
-      },
-      {
-        name: "new",
-        type: "function",
-        documentation: "Constructs a WidgetTrim.",
-        args: [
-          { name: "borderSize", type: "int" },
-          { name: "color", type: "Color" },
-          { name: "backgroundColor", type: "Color" },
-          { name: "borderColor", type: "Color" },
-        ],
-        returns: { type: "WidgetTrim" },
       },
     ],
   },

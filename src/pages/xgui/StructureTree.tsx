@@ -469,9 +469,10 @@ export function StructureTree() {
     // inject a matching, empty stub into the component's controller table, keyed by
     // the handler FAMILY:
     //   • input handlers  (onMouseClicked / onMouseEntered / onMouseExited /
-    //                       onMouseMoved / onFocus / onBlur)  -> function(self, mouse)
-    //   • key handler     (onKeyPressed)                      -> function(self, input)
-    //                       — the 2nd arg is NOT yet frozen engine-side
+    //                       onMouseMoved / onFocus / onBlur)  -> function(self)
+    //   • key handler     (onKeyPressed)                      -> function(self)
+    //                       — the engine's Element::Exec passes only the element
+    //                         today; step 5's dispatch adds the event (self, e)
     // NEVER emit the aspirational (mouse, targetId, targetItemData, currentId) 4-arg
     // form — that signature ships nowhere.
   };

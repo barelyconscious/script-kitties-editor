@@ -1,0 +1,31 @@
+<View controller="gui_kittypacks_controller.lua">
+  <Panel id="background2" position="0,0,0,0" size="1,1,0,0" texture="gui_kittypacks_backdrop.png">
+    <Component id="closeButton" src="gui_close_button.xml" position="1,0,-38,4" size="0,0,34,34"/>
+    <Text id="premiumMoneyText" position="0,0,1050,11" size="0,0,182,31" text="{$.premiumMoney}" color="TextDefault" textAlign="RIGHT"/>
+    <Text id="bytesText" position="0,0,865,11" size="0,0,182,31" color="TextDefault" text="{$.bytes}" textAlign="RIGHT"/>
+    <Panel id="PMsprite" position="0,0,1062,9" size="0,0,24,24" texture="gui_premium_currency.png"/>
+    <Panel id="BSprite" position="0,0,875,9" size="0,0,24,24" texture="gui_kittypacks_bytes.png"/>
+    <Panel id="tabBarContainer" position="0,0,0,0" size="1,1,0,0" tabStrip="true">
+      <GridLayout rows="1" columns="3" gutter="0,0" cellSize="0,0,233,36" dataCollection="{$.screenTabs}">
+        <Component id="screenTabs" src="gui_screen_tab_button.xml" data="{.}" focusable="false"/>
+      </GridLayout>
+    </Panel>
+    <Glyph id="tabLeftGlyph" binding="UI_TAB_LEFT" position="0,0,707,8"/>
+    <Component id="tabPrompt" src="component_prompt.xml" position="0,0,734,8" size="0,0,120,20" data="{$.tabPrompt}"/>
+    <Panel id="tabContentContainer" position="0,0,6,40" size="0,0,862,722" visible="{$.kittypacksTabOpen}">
+      <Component src="gui_kittypacks_tab.xml" position="0,0,0,0" size="1,1,0,0" id="kittypacksTab" data="{$.kittypacks}"/>
+    </Panel>
+    <Panel position="0,0,0,0" size="1,1,0,0" id="kittypackTabPurchasePanel" visible="{$.kittypacksTabOpen}">
+      <Panel id="purchasePanelBg" position="0,0,867,38" size="0,0,413,730" texture="gui_kittypacks_purchase_panel_bg.png"/>
+      <Component id="purchasePanel" src="gui_kittypacks_purchase_panel.xml" position="0,0,874,41" size="0,0,100,100" data="{$.selectedKittypack}" visible="{$.kittypackSelected}"/>
+    </Panel>
+    <Panel id="openPacksContentContainer" position="0,0,0,0" size="1,1,0,0">
+      <Component id="openPacksTabContent" src="gui_kittypacks_open_packs_tab.xml" position="0,0,0,36" size="1,1,0,0" visible="{$.openPacksTabOpen}" data="{$.playerOwnedPacks}"/>
+    </Panel>
+    <Component id="collectionContent" src="gui_kittypacks_collection_tab.xml" position="0,0,0,0" size="1,1,0,0" visible="{$.collectionTabOpen}"/>
+    <!-- The bar takes the screen's bottom-right corner (y 736-764). The
+         collection grid's and the purchase panel's preview grid's row gutters
+         are sized so that, full, they end above it. -->
+    <Component id="promptBar" src="component_prompt_bar.xml" position="0,0,0,0" size="1,1,0,0"/>
+  </Panel>
+</View>

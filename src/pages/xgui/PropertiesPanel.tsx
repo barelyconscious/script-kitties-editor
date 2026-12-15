@@ -580,18 +580,44 @@ function FieldControl({
       // A `literalOnly` text field (grid structure: rows/columns/gutter/cellSize) drops
       // the `{token}` affordance — the value is stamped at load, so a token can never
       // bind (it is an ERROR lint). Everything else advertises literal-or-token.
-      return (
-        <Input
-          value={value}
-          onChange={(e) => onSet(name, e.currentTarget.value)}
-          placeholder={field.literalOnly ? "literal only" : "literal or {token}"}
-          className={cn(
-            "h-7 text-xs",
-            !field.literalOnly && isBoundField(value) && boundInputClass,
-          )}
-        />
-      );
+      return <TextField field={field} value={value} onSet={onSet} />;
   }
+}
+
+/**
+ * A plain text field. With {@link PropertyField.options} (binding names, `wrap`
+ * modes) it suggests them through a native `<datalist>`, which still allows any typed
+ * value — the options are hints, not validation.
+ */
+function TextField({
+  field,
+  value,
+  onSet,
+}: {
+  field: PropertyField;
+  value: string;
+  onSet: (name: string, value: string) => void;
+}) {
+  const listId = useId();
+  const options = field.options;
+  return (
+    <>
+      <Input
+        list={options ? listId : undefined}
+        value={value}
+        onChange={(e) => onSet(field.name, e.currentTarget.value)}
+        placeholder={field.literalOnly ? "literal only" : "literal or {token}"}
+        className={cn("h-7 text-xs", !field.literalOnly && isBoundField(value) && boundInputClass)}
+      />
+      {options && (
+        <datalist id={listId}>
+          {options.map((o) => (
+            <option key={o} value={o} />
+          ))}
+        </datalist>
+      )}
+    </>
+  );
 }
 
 /** Shared styling for a handler input whose typed name isn't a known controller function. */

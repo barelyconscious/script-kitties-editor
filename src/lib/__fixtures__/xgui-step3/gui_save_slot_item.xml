@@ -1,0 +1,16 @@
+<View controller="gui_save_slot_item_controller.lua">
+  <Panel id="container" position="0,0,0,0" size="1,0,-72,74" onMouseClicked="clicked" onMouseEntered="entered" onMouseExited="exited" visible="{$.hasData}">
+    <Panel id="sprite" position="0,0,5,5" size="0,0,64,64" texture="ability_bitstream.png"/>
+    <Text id="saveName" position="0,0,79,5" size="1,0,0,32" text="{$.saveName}" color="TextHighlighted"/>
+    <Text id="createdText" position="0,0,79,29" size="1,0,0,32" text="Created: {$.created}" color="TextSecondary"/>
+    <Text id="lastModText" position="0,0,79,50" size="1,0,0,32" color="TextSecondary" text="Last modified: {$.lastModified}"/>
+    <Panel position="0,0,0,0" size="1,1,0,0" id="selectHover" visible="{$.hovered}" borderSize="1" borderColor="TextHighlighted"/>
+  </Panel>
+  <Panel id="deleteContainer" position="1,0,-72,0" size="0,0,72,72" onMouseEntered="deleteEntered" onMouseExited="deleteExited" onFocus="deleteEntered" onBlur="deleteExited" visible="{$.hasData}" onMouseClicked="deleteClicked" returnFocusTo="container">
+    <Panel id="deleteHover" position="0,0,0,0" size="1,0,0,74" visible="{$.deleteHovered}" borderColor="SoftRedColor" borderSize="1"/>
+    <Panel id="sprite" position="0,0,0,0" size="1,1,0,0" texture="gui_trashcan.png"/>
+    <Panel id="deleteMeContainer" position="0,0,-12,79" size="0,0,125,32" backgroundColor="Black" visible="{$.deleteHovered}" layer="1">
+      <Text id="deleteMe" position="0,0,0,0" size="1,1,0,0" text="Delete Save" color="Red" layer="1"/>
+    </Panel>
+  </Panel>
+</View>

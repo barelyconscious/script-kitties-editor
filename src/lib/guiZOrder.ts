@@ -56,10 +56,17 @@ export const DEFAULT_LAYER = 0;
  * A box-producing element tag. Mirrors the renderer's `isVisualTag`: `View` is the
  * stage (not itself a participating box) and `GridLayout` is a non-visual control
  * element. Kept in lockstep with `GuiPreview` so the flatten enumerates exactly the
- * boxes the renderer paints.
+ * boxes the renderer paints. A `<Prompt>` isn't a box of its own: its `<PromptBar>`
+ * draws it.
  */
 function isVisualTag(tag: GuiNode["tag"]): boolean {
-  return tag === "Panel" || tag === "Text" || tag === "Component";
+  return (
+    tag === "Panel" ||
+    tag === "Text" ||
+    tag === "Component" ||
+    tag === "Glyph" ||
+    tag === "PromptBar"
+  );
 }
 
 /**

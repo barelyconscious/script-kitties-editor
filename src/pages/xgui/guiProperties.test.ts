@@ -4,6 +4,7 @@ import type { GuiNode } from "../../lib/guiNode";
 import {
   compoundLiveWrite,
   computedId,
+  FOCUS_GROUP,
   fieldsForTag,
   formatCompound,
   freeformAttrs,
@@ -299,10 +300,13 @@ describe("interaction fields (B1)", () => {
     "onKeyPressed",
     "onFocus",
     "onBlur",
+    "onCapture",
+    "onRelease",
+    "onDismiss",
   ];
 
-  for (const tag of ["Panel", "Text", "Component"] as const) {
-    it(`exposes the 7 handlers + modal + tooltip + tooltipData on ${tag}, all grouped Interaction`, () => {
+  for (const tag of ["Panel", "Text", "Component", "Glyph"] as const) {
+    it(`exposes the 10 handlers + modal + tooltip + tooltipData on ${tag}, all grouped Interaction`, () => {
       const fields = fieldsForTag(tag);
       const byName = new Map(fields.map((f) => [f.name, f]));
 
@@ -538,7 +542,7 @@ describe("removeAttr", () => {
 });
 
 describe("interactionHandlerFields", () => {
-  it("offers the seven interaction handlers on hit-testable widgets", () => {
+  it("offers the ten interaction handlers on hit-testable widgets", () => {
     const names = interactionHandlerFields("Panel").map((f) => f.name);
     expect(names).toEqual([
       "onMouseClicked",
@@ -548,10 +552,14 @@ describe("interactionHandlerFields", () => {
       "onKeyPressed",
       "onFocus",
       "onBlur",
+      "onCapture",
+      "onRelease",
+      "onDismiss",
     ]);
-    // Text and Component carry the same interaction handler set.
+    // Text, Component and Glyph carry the same interaction handler set.
     expect(interactionHandlerFields("Text").map((f) => f.name)).toEqual(names);
     expect(interactionHandlerFields("Component").map((f) => f.name)).toEqual(names);
+    expect(interactionHandlerFields("Glyph").map((f) => f.name)).toEqual(names);
   });
 
   it("offers only onKeyPressed on the root View", () => {
@@ -568,5 +576,111 @@ describe("interactionHandlerFields", () => {
   it("offers nothing for tags with no interaction handlers", () => {
     // GridLayout is a non-visual control element — no interaction handlers.
     expect(interactionHandlerFields("GridLayout")).toEqual([]);
+  });
+});
+
+describe("focus and navigation fields (XGUI v2 step 3)", () => {
+  const NAV = [
+    "focusable",
+    "defaultFocus",
+    "enabled",
+    "navUp",
+    "navDown",
+    "navLeft",
+    "navRight",
+    "wrap",
+    "tabStrip",
+    "returnFocusTo",
+  ];
+  const ELEMENT_ONLY = ["selected", "confirmLabel", "hideWithMouse"];
+
+  for (const tag of ["Panel", "Text", "Glyph"] as const) {
+    it(`${tag} exposes every focus attribute under the focus group`, () => {
+      const byName = new Map(fieldsForTag(tag).map((f) => [f.name, f]));
+      for (const name of [...NAV, ...ELEMENT_ONLY]) {
+        expect(byName.get(name)?.group, name).toBe(FOCUS_GROUP);
+      }
+    });
+  }
+
+  it("a <Component> tag takes the navigation fields but not the element-only ones", () => {
+    // GUILoader's <Component> branch reads enabled, defaultFocus, focusable and
+    // ReadNavAttributes; selected/confirmLabel/hideWithMouse are XWidget-only.
+    const names = new Set(fieldsForTag("Component").map((f) => f.name));
+    for (const name of NAV) expect(names.has(name), name).toBe(true);
+    for (const name of ELEMENT_ONLY) expect(names.has(name), name).toBe(false);
+  });
+
+  it("marks the as_bool and id attributes literal-only and leaves the bindable ones open", () => {
+    const byName = new Map(fieldsForTag("Panel").map((f) => [f.name, f]));
+    for (const name of [
+      "focusable",
+      "defaultFocus",
+      "tabStrip",
+      "hideWithMouse",
+      "navUp",
+      "navDown",
+      "navLeft",
+      "navRight",
+      "returnFocusTo",
+      "wrap",
+    ]) {
+      expect(byName.get(name)?.literalOnly, name).toBe(true);
+    }
+    for (const name of ["enabled", "selected", "confirmLabel"]) {
+      expect(byName.get(name)?.literalOnly, name).toBeUndefined();
+    }
+  });
+
+  it("offers the navigation wrap modes, plus word wrap's false on Text", () => {
+    const panelWrap = fieldsForTag("Panel").find((f) => f.name === "wrap");
+    expect(panelWrap?.options).toEqual(["horizontal", "vertical", "both"]);
+    const textWrap = fieldsForTag("Text").find((f) => f.name === "wrap");
+    expect(textWrap?.options).toEqual(["false", "horizontal", "vertical", "both"]);
+  });
+});
+
+describe("Glyph / PromptBar / Prompt schema", () => {
+  it("Glyph offers a binding with the game's binding names", () => {
+    const binding = fieldsForTag("Glyph").find((f) => f.name === "binding");
+    expect(binding?.kind).toBe("text");
+    expect(binding?.options).toContain("UI_SELECT");
+    expect(binding?.options).toContain("UI_TAB_LEFT");
+    // Bindable: component_prompt.xml binds it as {$.binding}.
+    expect(binding?.literalOnly).toBeUndefined();
+  });
+
+  it("Glyph doesn't offer texture or text, which the glyph overwrites each update", () => {
+    const names = fieldsForTag("Glyph").map((f) => f.name);
+    expect(names).not.toContain("texture");
+    expect(names).not.toContain("text");
+    expect(names).toContain("textAlign");
+  });
+
+  it("PromptBar offers its box, look and hideWithMouse", () => {
+    const names = fieldsForTag("PromptBar").map((f) => f.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["position", "size", "backgroundColor", "hideWithMouse"]),
+    );
+  });
+
+  it("Prompt has literal action and label fields and no id rows", () => {
+    const byName = new Map(fieldsForTag("Prompt").map((f) => [f.name, f]));
+    expect(byName.get("action")?.literalOnly).toBe(true);
+    expect(byName.get("action")?.options).toContain("UI_BACK");
+    expect(byName.get("label")?.literalOnly).toBe(true);
+    expect(nodeHasId("Prompt")).toBe(false);
+    expect(nodeHasId("Glyph")).toBe(true);
+    expect(nodeHasId("PromptBar")).toBe(true);
+  });
+
+  it("an unschema'd attribute on a Prompt still shows as a freeform row", () => {
+    const prompt: GuiNode = {
+      nodeId: "n1",
+      tag: "Prompt",
+      attrs: { action: "UI_BACK", label: "Back", mouseLabel: "Close" },
+      children: [],
+    };
+    expect(freeformAttrs(prompt)).toEqual(["mouseLabel"]);
   });
 });

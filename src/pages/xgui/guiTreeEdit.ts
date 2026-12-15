@@ -46,6 +46,12 @@ export function nodeLabel(node: GuiNode): { tag: GuiTag; secondary: string | nul
  * Pure (no React) so the labeling rule is unit-tested without rendering the tree.
  */
 export function treeNodePrimaryLabel(node: GuiNode): { text: string; placeholder: boolean } {
+  // A <Prompt> has no id; its action and label are what tell prompts apart.
+  if (node.tag === "Prompt") {
+    const action = node.attrs.action?.trim() || "Prompt";
+    const label = node.attrs.label?.trim();
+    return { text: label ? `${action} · ${label}` : action, placeholder: false };
+  }
   const id = node.attrs.id?.trim();
   return id ? { text: id, placeholder: false } : { text: node.tag, placeholder: false };
 }
@@ -63,12 +69,16 @@ export function treeNodePrimaryLabel(node: GuiNode): { text: string; placeholder
  *    children"), so its allow-list is empty.
  *  - `<Text>` is a LEAF — it carries text content and cannot hold children (nesting
  *    under it is a runtime parse error), so its allow-list is empty too.
- *  - `<Panel>` and `<View>` are ordinary visual containers: they may hold `<Panel>`/
- *    `<Text>`/`<Component>` and a single `<GridLayout>` (only when they don't ALREADY
- *    contain one — a grid fills its container, so sibling grids are meaningless).
- *  - `<GridLayout>` repeats a SINGLE child of tag Panel/Text/Component — so it
- *    offers those three ONLY while it is empty, and offers NOTHING once it has its
+ *  - `<Panel>`, `<Glyph>` and `<View>` are ordinary visual containers: they may hold
+ *    `<Panel>`/`<Text>`/`<Component>`/`<Glyph>`/`<PromptBar>` and a single
+ *    `<GridLayout>` (only when they don't ALREADY contain one — a grid fills its
+ *    container, so sibling grids are meaningless). A `<Glyph>` is built as a Panel
+ *    by the engine (`GUILoader::GetGlyph`), so it holds children the same way
+ *    (`component_prompt.xml` nests its label in one).
+ *  - `<GridLayout>` repeats a SINGLE child of tag Panel/Text/Component/Glyph — so it
+ *    offers those ONLY while it is empty, and offers NOTHING once it has its
  *    one child (no `+`).
+ *  - `<PromptBar>` holds `<Prompt>`s only; a `<Prompt>` is a leaf.
  *
  * Returned in a stable, human-sensible order (containers first, then GridLayout) so
  * the context menu reads the same every time.
@@ -78,20 +88,24 @@ export function allowedChildTags(parent: GuiNode): GuiTag[] {
   switch (parent.tag) {
     case "View":
     case "Panel":
+    case "Glyph": {
       // Visual container: any box-producing child plus a single <GridLayout>.
-      return hasGrid
-        ? ["Panel", "Text", "Component"]
-        : ["Panel", "Text", "Component", "GridLayout"];
+      const boxes: GuiTag[] = ["Panel", "Text", "Component", "Glyph", "PromptBar"];
+      return hasGrid ? boxes : [...boxes, "GridLayout"];
+    }
     case "Text":
       // A <Text> is a LEAF: it carries text content and cannot hold child elements
       // (nesting children under a <Text> is a parse error in the runtime). Empty.
       return [];
     case "GridLayout":
       // A grid repeats ONE child; offer its legal child tags only while empty.
-      return parent.children.length === 0 ? ["Panel", "Text", "Component"] : [];
+      return parent.children.length === 0 ? ["Panel", "Text", "Component", "Glyph"] : [];
     case "Component":
-      // <Component> is childless by rule.
+    case "Prompt":
+      // <Component> and <Prompt> are childless by rule.
       return [];
+    case "PromptBar":
+      return ["Prompt"];
     default: {
       const _never: never = parent.tag;
       return _never;
@@ -132,6 +146,11 @@ export const DEFAULT_TEXT_COLOR_NAME = "TextDefault";
  *    `gutter` defaults to "0,0" at render time so it need not be written, and
  *    `dataCollection` is left empty for the user to fill. A grid is a non-visual
  *    control element — it gets NO `position`/`size` and NO auto-id.
+ *  - `<Glyph>` gets `binding="UI_SELECT"` and a position; its size is left to the
+ *    engine's 20x20 default.
+ *  - `<PromptBar>` gets the shared bar's geometry and look plus Select and Back
+ *    `<Prompt>`s, so a new bar previews as the screens' one does. A `<Prompt>` gets
+ *    an action and label and no id (the loader names its panel after the action).
  *
  * When the new node is being inserted UNDER a `<GridLayout>` (`parentTag` is
  * "GridLayout"), its default `position`/`size` are OMITTED — the grid owns that
@@ -167,6 +186,40 @@ export function makeChildNode(tag: GuiTag, src?: string, parentTag?: GuiTag): Gu
     case "GridLayout":
       // Non-visual control element: documented defaults, no geometry, no id.
       node.attrs = { rows: "1", columns: "1" };
+      break;
+    case "Glyph":
+      // The engine defaults a glyph's size to the pad art's 20x20 when `size` is
+      // absent (GUILoader::GetGlyph), so only position and a binding are seeded.
+      node.attrs = underGrid
+        ? { binding: "UI_SELECT" }
+        : { binding: "UI_SELECT", position: "0,0,0,0" };
+      break;
+    case "PromptBar":
+      // The shared bar's look (component_prompt_bar.xml): anchored bottom right,
+      // hidden while the mouse is in use, with Select then Back.
+      node.attrs = {
+        position: "1,1,-604,-32",
+        size: "0,0,600,28",
+        hideWithMouse: "true",
+        backgroundColor: "0,0,0,200",
+      };
+      node.children = [
+        {
+          nodeId: mintNodeId(),
+          tag: "Prompt",
+          attrs: { action: "UI_SELECT", label: "Select" },
+          children: [],
+        },
+        {
+          nodeId: mintNodeId(),
+          tag: "Prompt",
+          attrs: { action: "UI_BACK", label: "Back" },
+          children: [],
+        },
+      ];
+      break;
+    case "Prompt":
+      node.attrs = { action: "UI_SELECT", label: "Select" };
       break;
     case "View":
       // A <View> is never created as a child (it is top-level only); guarded by

@@ -492,3 +492,77 @@ describe("worstSeverity", () => {
     expect(worstSeverity([{ severity: "warning", attr: "a", message: "" }])).toBe("warning");
   });
 });
+
+describe("step 3 handler lints", () => {
+  it.each(["onCapture", "onRelease", "onDismiss"])("checks %s like the other handlers", (attr) => {
+    expect(find(lint(node("Panel", { [attr]: "{x}" })), attr, "error")).toBeDefined();
+    const ctx: LintContext = { ...EMPTY_CTX, exportedFunctions: ["known"] };
+    expect(find(lint(node("Panel", { [attr]: "missing" }), ctx), attr, "warning")).toBeDefined();
+    expect(lint(node("Panel", { [attr]: "known" }), ctx)).toEqual([]);
+  });
+});
+
+describe("literal boolean lints (rule 7, step 3 attributes)", () => {
+  it.each([
+    "focusable",
+    "defaultFocus",
+    "tabStrip",
+    "hideWithMouse",
+  ])("errors on a {token} %s, which as_bool reads pre-binding", (attr) => {
+    expect(find(lint(node("Panel", { [attr]: "{$.x}" })), attr, "error")).toBeDefined();
+  });
+
+  it("accepts the clean literals the game's screens use", () => {
+    expect(lint(node("Panel", { focusable: "false", defaultFocus: "true" }))).toEqual([]);
+    expect(lint(node("Panel", { tabStrip: "true", hideWithMouse: "true" }))).toEqual([]);
+  });
+
+  it("leaves the bindable enabled/selected/confirmLabel alone", () => {
+    const n = node("Panel", {
+      enabled: "{$.canBuy}",
+      selected: "{$.selected}",
+      confirmLabel: "{$.confirmLabel}",
+    });
+    expect(lint(n)).toEqual([]);
+  });
+});
+
+describe("navigation lints (rules 12 + 13)", () => {
+  it.each([
+    "navUp",
+    "navDown",
+    "navLeft",
+    "navRight",
+    "returnFocusTo",
+  ])("errors on a {token} in %s, a plain id", (attr) => {
+    expect(find(lint(node("Panel", { [attr]: "{$.target}" })), attr, "error")).toBeDefined();
+  });
+
+  it("accepts a plain id and a known wrap mode", () => {
+    expect(lint(node("Panel", { navRight: "kennelBtn", wrap: "horizontal" }))).toEqual([]);
+    expect(lint(node("Panel", { returnFocusTo: "container", wrap: "both" }))).toEqual([]);
+  });
+
+  it("warns on a wrap the engine doesn't know as navigation", () => {
+    expect(find(lint(node("Panel", { wrap: "rows" })), "wrap", "warning")).toBeDefined();
+    expect(find(lint(node("Panel", { wrap: "false" })), "wrap", "warning")).toBeDefined();
+  });
+
+  it("allows Text's word-wrap values", () => {
+    expect(lint(node("Text", { wrap: "false" }))).toEqual([]);
+    expect(lint(node("Text", { wrap: "true" }))).toEqual([]);
+  });
+});
+
+describe("binding name lint (rule 14)", () => {
+  it("accepts known bindings and bound values", () => {
+    expect(lint(node("Glyph", { binding: "UI_TAB_LEFT" }))).toEqual([]);
+    expect(lint(node("Glyph", { binding: "{$.binding}" }))).toEqual([]);
+    expect(lint(node("Prompt", { action: "UI_BACK", label: "Back" }))).toEqual([]);
+  });
+
+  it("warns on an unknown binding or action", () => {
+    expect(find(lint(node("Glyph", { binding: "UI_SELCT" })), "binding", "warning")).toBeDefined();
+    expect(find(lint(node("Prompt", { action: "B_UI_BACK" })), "action", "warning")).toBeDefined();
+  });
+});

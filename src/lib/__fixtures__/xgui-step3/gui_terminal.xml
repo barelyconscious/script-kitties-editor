@@ -1,0 +1,16 @@
+<View controller="gui_terminal_controller.lua">
+  <Panel id="Panel3" position="0,0,0,0" size="1,1,0,0" backgroundColor="0,0,0,122">
+    <Panel id="Panel1" position=".25,.25,0,0" size="0,0,655,346" texture="terminal_bg.png" backgroundColor="0,0,0,255">
+      <Text id="Text2" position="0,0,2,6" size="1,0,0,060" text="Terminal" textAlign="CENTER" fontSize="24" color="200,200,200,255"/>
+      <Text id="descriptionText" position="0,0,290,50" size="1,0,-290,37" color="200,200,200,255" text="{$.description}"/>
+      <Panel id="buttonContainer" position="0,0,17,50" size="0,0,100,100">
+        <Component id="kennelBtn" src="button.xml" position="0,0,0,0" size="0,0,250,70" data="{$.kennelButton}" defaultFocus="true"/>
+        <Component id="abilityEditorBtn" src="button.xml" position="0,0,0,70" size="0,0,0250,70" data="{$.abilityButtonProps}"/>
+        <Component id="kittypacksBtn" src="button.xml" position="0,0,0,140" size="0,0,250,70" data="{$.kittypacksButton}"/>
+        <Component id="Component4" src="button.xml" position="0,0,0,210" size="0,0,250,70" data="{$.healButton}"/>
+      </Panel>
+      <Component id="closeButton" src="gui_close_button.xml" position="0,0,619,4" size="0,0,34,34"/>
+    </Panel>
+    <Component id="promptBar" src="component_prompt_bar.xml" position="0,0,0,0" size="1,1,0,0"/>
+  </Panel>
+</View>

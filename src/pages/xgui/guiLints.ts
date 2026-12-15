@@ -31,7 +31,8 @@
  *     relative width/height) → WARNING (tooltips should size in pixels).
  *  6. The referenced tooltip component declares a controller → WARNING (v1
  *     tooltip components are presentation-only; the controller won't run).
- *  7. `modal` value not a clean literal boolean → ERROR for a `{token}` (read
+ *  7. A literal-only boolean (`modal`, `focusable`, `defaultFocus`, `tabStrip`,
+ *     `hideWithMouse`) not a clean literal boolean → ERROR for a `{token}` (read
  *     pre-binding via pugixml `as_bool`, so it never resolves), WARNING for any
  *     other non-boolean literal (the engine reads only the first character).
  *  8. A BARE `{token}` (grid-item scope) in a presentational attr OUTSIDE any
@@ -55,18 +56,26 @@
  *     get a generic message. Four well-formed fields (blanks → 0) do NOT fire. Doesn't
  *     double-fire with rule 10: a braced value errors there and is skipped here. See
  *     design/gridlayout_cell_geometry.md.
+ * 12. A `{token}` in `navUp`/`navDown`/`navLeft`/`navRight`/`returnFocusTo` → ERROR
+ *     (read as a plain id at load, no binding).
+ * 13. A navigation `wrap` that isn't `horizontal`/`vertical`/`both` (or, on `<Text>`,
+ *     word wrap's `false`/`true`) → WARNING: the engine treats any other value as
+ *     no navigation wrap.
+ * 14. A `<Glyph binding>` or `<Prompt action>` that is a literal but not a binding
+ *     the game knows → WARNING (the game logs it and draws the name itself).
  *
  * @see design/xgui_ta.md — interaction attributes; the ENGINE files cited in
  *   {@link import("../../lib/guiInteraction")} are the source of truth on disagreement.
  */
 
 import { isWholeToken, parseScopeRef } from "../../lib/guiBinding";
+import { isKnownBinding } from "../../lib/guiGlyph";
 import {
-  FOCUS_HANDLER_ATTRS,
+  ALL_HANDLER_ATTRS,
   hasTooltip,
-  isModal,
-  MODAL_ATTR,
-  MOUSE_HANDLER_ATTRS,
+  LITERAL_BOOL_ATTRS,
+  NAV_ID_ATTRS,
+  pugiAsBool,
   TOOLTIP_ATTR,
 } from "../../lib/guiInteraction";
 import type { GuiNode } from "../../lib/guiNode";
@@ -106,8 +115,8 @@ export type LintContext = {
   resolveComponent: (tooltipRef: string) => GuiNode | null;
 };
 
-/** The handler-kind attributes shared by hit-testable widgets (mouse + focus). */
-const HANDLER_ATTRS: readonly string[] = [...MOUSE_HANDLER_ATTRS, ...FOCUS_HANDLER_ATTRS];
+/** The handler-kind attributes: every input handler the engine reads. */
+const HANDLER_ATTRS: readonly string[] = ALL_HANDLER_ATTRS;
 
 /**
  * The attributes the bare-token lint (rule 8) IGNORES — the structural / literal-only
@@ -120,9 +129,9 @@ const BARE_TOKEN_EXCLUDED = new Set<string>([
   "id",
   "src",
   "controller",
-  ...MOUSE_HANDLER_ATTRS,
-  ...FOCUS_HANDLER_ATTRS,
-  MODAL_ATTR,
+  ...ALL_HANDLER_ATTRS,
+  ...LITERAL_BOOL_ATTRS,
+  ...NAV_ID_ATTRS,
   TOOLTIP_ATTR,
 ]);
 
@@ -225,23 +234,73 @@ function relIsZeroOrUnknown(field: string): boolean {
   return !Number.isFinite(n) || n === 0;
 }
 
-/** Rule 7: `modal` is read pre-binding via `as_bool`, so a non-literal value misbehaves. */
-function modalLint(node: GuiNode, out: Lint[]): void {
-  const value = node.attrs[MODAL_ATTR];
-  if (value === undefined || value === "") return;
-  if (isWholeToken(value)) {
+/**
+ * Rule 7: the literal-only booleans (`modal`, `focusable`, …) are read pre-binding
+ * via `as_bool`, so a non-literal value misbehaves.
+ */
+function literalBoolLints(node: GuiNode, out: Lint[]): void {
+  for (const attr of LITERAL_BOOL_ATTRS) {
+    const value = node.attrs[attr];
+    if (value === undefined || value === "") continue;
+    if (isWholeToken(value)) {
+      out.push({
+        severity: "error",
+        attr,
+        message: `${attr} is read pre-binding (as_bool) — a {token} never resolves. Use a literal true or false.`,
+      });
+      continue;
+    }
+    if (CLEAN_BOOL.test(value.trim())) continue; // clean literal — reads as intended
+    out.push({
+      severity: "warning",
+      attr,
+      message: `${attr}="${value}" isn't a clean boolean — the engine reads it as ${pugiAsBool(value) ? "truthy" : "falsy"} (as_bool inspects only the first character).`,
+    });
+  }
+}
+
+/** Rule 12: the navigation id attributes are plain ids, never bindings. */
+function navIdLints(node: GuiNode, out: Lint[]): void {
+  for (const attr of NAV_ID_ATTRS) {
+    const value = node.attrs[attr];
+    if (value === undefined || !(value.includes("{") || value.includes("}"))) continue;
     out.push({
       severity: "error",
-      attr: MODAL_ATTR,
-      message: `modal is read pre-binding (as_bool) — a {token} never resolves. Use a literal true or false.`,
+      attr,
+      message: `${attr} names an element id and is read once at load — "${value}" can't bind. Use a literal id.`,
     });
-    return;
   }
-  if (CLEAN_BOOL.test(value.trim())) return; // clean literal — reads as intended
+}
+
+/** Rule 14: a literal glyph binding or prompt action the game doesn't know. */
+function bindingNameLint(node: GuiNode, out: Lint[]): void {
+  const attr = node.tag === "Glyph" ? "binding" : node.tag === "Prompt" ? "action" : null;
+  if (attr === null) return;
+  const value = node.attrs[attr];
+  if (value === undefined || value.includes("{")) return;
+  if (isKnownBinding(value)) return;
   out.push({
     severity: "warning",
-    attr: MODAL_ATTR,
-    message: `modal="${value}" isn't a clean boolean — the engine reads it as ${isModal(node) ? "truthy" : "falsy"} (as_bool inspects only the first character).`,
+    attr,
+    message: `${attr}="${value}" isn't a binding the game knows (e.g. UI_SELECT, UI_BACK) — it would show the name itself.`,
+  });
+}
+
+/** The navigation `wrap` modes the engine recognizes (`ReadNavAttributes`). */
+const NAV_WRAP_MODES = new Set(["horizontal", "vertical", "both"]);
+
+/**
+ * Rule 13: a navigation `wrap` the engine doesn't recognize. On `<Text>`, `wrap` is
+ * also word wrap, so `true`/`false` are fine there.
+ */
+function navWrapLint(node: GuiNode, out: Lint[]): void {
+  const value = node.attrs.wrap;
+  if (value === undefined || value === "" || NAV_WRAP_MODES.has(value)) return;
+  if (node.tag === "Text" && (value === "true" || value === "false" || isWholeToken(value))) return;
+  out.push({
+    severity: "warning",
+    attr: "wrap",
+    message: `wrap="${value}" isn't a navigation wrap — use horizontal, vertical or both (the engine reads anything else as no wrap).`,
   });
 }
 
@@ -367,7 +426,10 @@ export function nodeLints(node: GuiNode, grid: GridLintContext, ctx: LintContext
   const out: Lint[] = [];
   handlerLints(node, ctx, out);
   tooltipLints(node, ctx, out);
-  modalLint(node, out);
+  literalBoolLints(node, out);
+  navIdLints(node, out);
+  navWrapLint(node, out);
+  bindingNameLint(node, out);
   bareTokenLints(node, grid.insideGrid, out);
   gridChildGeometryLints(node, grid.isGridTemplate, out);
   gridStructureLints(node, out);

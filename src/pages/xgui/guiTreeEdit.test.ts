@@ -98,18 +98,38 @@ describe("nextAutoId — running auto-id for newly-added elements", () => {
 });
 
 describe("allowedChildTags / canAddChild — element rules (children-aware)", () => {
-  it("an empty View accepts Panel, Text, Component, and GridLayout", () => {
+  it("an empty View accepts the box elements and a GridLayout", () => {
     expect(allowedChildTags(node("v", "View"))).toEqual([
       "Panel",
       "Text",
       "Component",
+      "Glyph",
+      "PromptBar",
       "GridLayout",
     ]);
   });
 
   it("an empty Panel accepts boxes plus a GridLayout", () => {
     const panel = node("p", "Panel");
-    expect(allowedChildTags(panel)).toEqual(["Panel", "Text", "Component", "GridLayout"]);
+    expect(allowedChildTags(panel)).toEqual([
+      "Panel",
+      "Text",
+      "Component",
+      "Glyph",
+      "PromptBar",
+      "GridLayout",
+    ]);
+  });
+
+  it("a Glyph holds children like a Panel (component_prompt.xml nests its label)", () => {
+    expect(allowedChildTags(node("g", "Glyph"))).toEqual(allowedChildTags(node("p", "Panel")));
+  });
+
+  it("a PromptBar offers only Prompt, and a Prompt is a leaf", () => {
+    expect(allowedChildTags(node("b", "PromptBar"))).toEqual(["Prompt"]);
+    expect(allowedChildTags(node("p", "Prompt"))).toEqual([]);
+    expect(canAddChild(node("v", "View"), "Prompt")).toBe(false);
+    expect(canAddChild(node("p", "Panel"), "Prompt")).toBe(false);
   });
 
   it("Text is a leaf — no children (nesting under a Text is a runtime parse error)", () => {
@@ -127,23 +147,39 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
   });
 
   it("View is never offered as a child of anything (top-level only)", () => {
-    for (const tag of ["View", "Panel", "Text", "Component", "GridLayout"] as GuiTag[]) {
+    const tags: GuiTag[] = [
+      "View",
+      "Panel",
+      "Text",
+      "Component",
+      "GridLayout",
+      "Glyph",
+      "PromptBar",
+      "Prompt",
+    ];
+    for (const tag of tags) {
       expect(allowedChildTags(node("x", tag))).not.toContain("View");
     }
   });
 
   it("a Panel/View that ALREADY contains a GridLayout no longer offers GridLayout", () => {
     const panelWithGrid = node("p", "Panel", [node("g", "GridLayout")]);
-    expect(allowedChildTags(panelWithGrid)).toEqual(["Panel", "Text", "Component"]);
+    const boxes = ["Panel", "Text", "Component", "Glyph", "PromptBar"];
+    expect(allowedChildTags(panelWithGrid)).toEqual(boxes);
     expect(canAddChild(panelWithGrid, "GridLayout")).toBe(false);
 
     const viewWithGrid = node("v", "View", [node("g", "GridLayout")]);
-    expect(allowedChildTags(viewWithGrid)).toEqual(["Panel", "Text", "Component"]);
+    expect(allowedChildTags(viewWithGrid)).toEqual(boxes);
     expect(canAddChild(viewWithGrid, "GridLayout")).toBe(false);
   });
 
-  it("an EMPTY GridLayout offers its single child tags (Panel, Text, Component)", () => {
-    expect(allowedChildTags(node("g", "GridLayout"))).toEqual(["Panel", "Text", "Component"]);
+  it("an EMPTY GridLayout offers its single child tags (Panel, Text, Component, Glyph)", () => {
+    expect(allowedChildTags(node("g", "GridLayout"))).toEqual([
+      "Panel",
+      "Text",
+      "Component",
+      "Glyph",
+    ]);
   });
 
   it("a GridLayout that already has a child offers NOTHING (no +)", () => {
@@ -878,5 +914,31 @@ describe("canDuplicate — duplicate-legality predicate", () => {
 
     const panelGrid = node("root", "View", [node("p", "Panel", [node("g", "GridLayout")])]);
     expect(canDuplicate(panelGrid, "g")).toBe(false);
+  });
+});
+
+describe("step 3 elements in the tree", () => {
+  it("a new Glyph gets a binding and a position, and leaves its size to the engine", () => {
+    const glyph = makeChildNode("Glyph");
+    expect(glyph.attrs).toEqual({ binding: "UI_SELECT", position: "0,0,0,0" });
+    expect(makeChildNode("Glyph", undefined, "GridLayout").attrs).toEqual({ binding: "UI_SELECT" });
+  });
+
+  it("a new PromptBar comes with the shared bar's look and Select/Back prompts", () => {
+    const bar = makeChildNode("PromptBar");
+    expect(bar.attrs.hideWithMouse).toBe("true");
+    expect(bar.children.map((c) => [c.tag, c.attrs.action, c.attrs.label])).toEqual([
+      ["Prompt", "UI_SELECT", "Select"],
+      ["Prompt", "UI_BACK", "Back"],
+    ]);
+    expect(new Set(bar.children.map((c) => c.nodeId)).size).toBe(2);
+  });
+
+  it("labels a Prompt row by its action and label", () => {
+    const prompt = node("p", "Prompt");
+    prompt.attrs = { action: "UI_BACK", label: "Back" };
+    expect(treeNodePrimaryLabel(prompt)).toEqual({ text: "UI_BACK · Back", placeholder: false });
+    prompt.attrs = {};
+    expect(treeNodePrimaryLabel(prompt).text).toBe("Prompt");
   });
 });

@@ -1,0 +1,13 @@
+<View>
+  <!-- The screen's prompt bar (gui-best-practices: one bar, bottom right):
+       what confirm does on the focused element (the confirmLabel of the
+       nearest element that sets one, an empty label hiding the prompt; else
+       "Select") and Back, always last, shown only where Back acts. The bar anchors at this component's
+       bottom-right corner and shrinks leftwards to fit; a screen places the
+       component over the area the bar may use. Hidden while the mouse is in
+       use: mouse players read the buttons themselves. -->
+  <PromptBar id="bar" position="1,1,-604,-32" size="0,0,600,28" hideWithMouse="true" backgroundColor="0,0,0,200" borderColor="100,100,100,255" borderSize="1">
+    <Prompt action="UI_SELECT" label="Select"/>
+    <Prompt action="UI_BACK" label="Back"/>
+  </PromptBar>
+</View>

@@ -16,11 +16,33 @@
  *   (modulo insignificant whitespace).
  */
 
-/** The element tags the editor models. */
-export type GuiTag = "View" | "Panel" | "Text" | "Component" | "GridLayout";
+/**
+ * The element tags the editor models. `Glyph`, `PromptBar` and `Prompt` came with
+ * the game's XGUI v2 step 3 (`GUILoader.cpp` `schema`): a `<Glyph>` is a Panel that
+ * shows the button or key for its `binding`; a `<PromptBar>` is a Panel whose
+ * `<Prompt action label/>` children the loader expands into glyph + label pairs.
+ */
+export type GuiTag =
+  | "View"
+  | "Panel"
+  | "Text"
+  | "Component"
+  | "GridLayout"
+  | "Glyph"
+  | "PromptBar"
+  | "Prompt";
 
 /** The modeled tags, as a runtime set for parse-time validation. */
-const KNOWN_TAGS = new Set<GuiTag>(["View", "Panel", "Text", "Component", "GridLayout"]);
+const KNOWN_TAGS = new Set<GuiTag>([
+  "View",
+  "Panel",
+  "Text",
+  "Component",
+  "GridLayout",
+  "Glyph",
+  "PromptBar",
+  "Prompt",
+]);
 
 /**
  * Tags the parser ENCOUNTERS but deliberately IGNORES — dropped along with their
@@ -31,8 +53,18 @@ const KNOWN_TAGS = new Set<GuiTag>(["View", "Panel", "Text", "Component", "GridL
  */
 const IGNORED_TAGS = new Set<string>(["Event"]);
 
-/** The tags a {@link GuiTag GridLayout} may wrap as its single child. */
-const GRID_CHILD_TAGS = new Set<GuiTag>(["Panel", "Text", "Component"]);
+/**
+ * The tags a {@link GuiTag GridLayout} may wrap as its single child. The engine
+ * stamps any element `AddChildElement` builds; the editor offers the box-producing
+ * ones (a grid of prompt bars has no use).
+ */
+const GRID_CHILD_TAGS = new Set<GuiTag>(["Panel", "Text", "Component", "Glyph"]);
+
+/**
+ * The tags that may hold a `<GridLayout>`. The engine reads a grid among any
+ * Panel-built element's children (`GUILoader::GetPanel`), which includes `<Glyph>`.
+ */
+const GRID_PARENT_TAGS = new Set<GuiTag | null>(["Panel", "View", "Glyph"]);
 
 /**
  * A single element in a GUI component tree.
@@ -51,6 +83,19 @@ export type GuiNode = {
   /** Raw authored attribute strings, in authored order, verbatim. */
   attrs: Record<string, string>;
   children: GuiNode[];
+  /**
+   * XML comments that sat directly before this element, raw (the text between
+   * `<!--` and `-->`), in document order. Kept so saving a component doesn't drop
+   * the notes authored in its XML. Absent when there are none.
+   */
+  comments?: string[];
+  /**
+   * XML comments after this element's last child, before its closing tag (or, on
+   * an element with no children, inside its body). Absent when there are none.
+   */
+  trailingComments?: string[];
+  /** Root only: XML comments after the closing `</View>`. Absent when there are none. */
+  afterComments?: string[];
 };
 
 /** Monotonic counter backing {@link mintNodeId}; session-only. */
@@ -80,16 +125,17 @@ export class GuiParseError extends Error {
 
 type Token =
   | { kind: "open"; tag: string; attrs: Record<string, string>; selfClosing: boolean }
-  | { kind: "close"; tag: string };
+  | { kind: "close"; tag: string }
+  | { kind: "comment"; text: string };
 
 const NAME_START = /[A-Za-z_:]/;
 const NAME_CHAR = /[A-Za-z0-9_:.-]/;
 
 /**
- * Tokenize the XML into a flat stream of open/close element tokens. Text nodes,
- * XML declarations, comments, and processing instructions are skipped — GUI
- * components are pure element trees (no significant text content), so anything
- * between tags that is not whitespace is a parse error.
+ * Tokenize the XML into a flat stream of open/close element and comment tokens.
+ * XML declarations and processing instructions are skipped. GUI components are
+ * pure element trees (no significant text content), so anything between tags that
+ * is not whitespace is a parse error.
  */
 function tokenize(xml: string): Token[] {
   const tokens: Token[] = [];
@@ -110,10 +156,14 @@ function tokenize(xml: string): Token[] {
       continue;
     }
 
-    // Comments / declarations / processing instructions — skip wholesale.
+    // Comments are kept (see GuiNode.comments); declarations / processing
+    // instructions are skipped wholesale.
     if (xml.startsWith("<!--", i)) {
       const end = xml.indexOf("-->", i + 4);
       if (end === -1) throw new GuiParseError("Unterminated comment");
+      // CRLF inside a multi-line comment becomes LF, matching the "\n" the
+      // serializer joins lines with, so a save doesn't write mixed line endings.
+      tokens.push({ kind: "comment", text: xml.slice(i + 4, end).replace(/\r\n/g, "\n") });
       i = end + 3;
       continue;
     }
@@ -233,31 +283,47 @@ function normalizeLegacyAttrs(tag: string, attrs: Record<string, string>): Recor
  * Parse XML text into a GuiNode tree.
  *
  * Mints a fresh session-only `nodeId` per node and stores every attribute as a
- * raw verbatim string. Enforces the structural rules:
+ * raw verbatim string. Comments are kept on the nearest element (see
+ * {@link GuiNode.comments}). Enforces the structural rules:
  * - exactly one top-level element, which MUST be `<View>`;
  * - `<Event>` elements (and their subtrees) are IGNORED wherever they appear —
  *   skipped at parse time so they never enter the tree (see {@link IGNORED_TAGS});
- * - `<Component>` may not have children;
+ * - `<Component>` and `<Prompt>` may not have children;
+ * - `<Prompt>` appears only under `<PromptBar>`, and a `<PromptBar>` holds only
+ *   `<Prompt>`s (the engine logs and skips anything else there);
  * - `<GridLayout>` is a non-visual control element that repeats a single child:
- *   it may appear ONLY as a child of `<Panel>` or `<View>` (so it can never nest
- *   inside another GridLayout); it may have AT MOST ONE child, whose tag must be
- *   `<Panel>`, `<Text>`, or `<Component>`; and a `<Panel>`/`<View>` may contain at
- *   most ONE `<GridLayout>` among its children (a grid fills its container, so
+ *   it may appear ONLY as a child of `<Panel>`, `<Glyph>` or `<View>` (so it can
+ *   never nest inside another GridLayout); it may have AT MOST ONE child, whose tag
+ *   must be `<Panel>`, `<Text>`, `<Component>` or `<Glyph>`; and a container may hold
+ *   at most ONE `<GridLayout>` among its children (a grid fills its container, so
  *   sibling grids are meaningless). Lenient repair is NOT wanted — invalid
  *   hand-authored XML throws here, and the tree editor prevents authoring it.
  */
 export function parseGui(xml: string): GuiNode {
   const tokens = tokenize(xml);
-  if (tokens.length === 0)
+  if (!tokens.some((t) => t.kind === "open")) {
     throw new GuiParseError("Empty document — expected a <View> root element");
+  }
 
   let pos = 0;
+
+  /** Consume consecutive comment tokens at `pos`, returning their texts. */
+  function takeComments(): string[] {
+    const out: string[] = [];
+    while (pos < tokens.length) {
+      const t = tokens[pos];
+      if (t.kind !== "comment") break;
+      out.push(t.text);
+      pos += 1;
+    }
+    return out;
+  }
 
   /**
    * Consume an IGNORED element (e.g. `<Event>`) and its entire subtree from the token
    * stream WITHOUT emitting a node — the element is treated as if it weren't in the
    * XML. Balances open/close depth (a self-closing open needs no matching close), so a
-   * nested body is skipped wholesale.
+   * nested body is skipped wholesale, comments inside it included.
    */
   function skipIgnoredElement(): void {
     const open = tokens[pos];
@@ -269,13 +335,34 @@ export function parseGui(xml: string): GuiNode {
       pos += 1;
       if (t.kind === "open") {
         if (!t.selfClosing) depth += 1;
-      } else {
+      } else if (t.kind === "close") {
         depth -= 1;
       }
     }
   }
 
-  function parseElement(parentTag: GuiTag | null): GuiNode {
+  /** Check `tag` may sit under `parentTag` (null = top level). Throws if not. */
+  function checkPlacement(tag: GuiTag, parentTag: GuiTag | null): void {
+    if (tag === "View" && parentTag !== null) {
+      throw new GuiParseError("<View> may only appear as the top-level element");
+    }
+    if (tag === "GridLayout" && !GRID_PARENT_TAGS.has(parentTag)) {
+      // A GridLayout fills its container, so it lives ONLY under a Panel-built
+      // element or the View. This also forbids nesting a GridLayout inside another
+      // GridLayout (a GridLayout's only legal children are GRID_CHILD_TAGS).
+      throw new GuiParseError(
+        "<GridLayout> may only appear as a child of <Panel>, <Glyph> or <View>",
+      );
+    }
+    if (tag === "Prompt" && parentTag !== "PromptBar") {
+      throw new GuiParseError("<Prompt> may only appear as a child of <PromptBar>");
+    }
+    if (parentTag === "PromptBar" && tag !== "Prompt") {
+      throw new GuiParseError(`<PromptBar> may only contain <Prompt> children, found <${tag}>`);
+    }
+  }
+
+  function parseElement(parentTag: GuiTag | null, comments: string[]): GuiNode {
     const token = tokens[pos];
     if (!token || token.kind !== "open") {
       throw new GuiParseError("Expected an opening element");
@@ -286,20 +373,7 @@ export function parseGui(xml: string): GuiNode {
       throw new GuiParseError(`Unknown element <${token.tag}>`);
     }
     const tag = token.tag as GuiTag;
-
-    // Structural rules.
-    if (tag === "View" && parentTag !== null) {
-      throw new GuiParseError("<View> may only appear as the top-level element");
-    }
-    if (tag === "GridLayout") {
-      // A GridLayout fills its container, so it lives ONLY under a Panel or View.
-      // This also forbids nesting a GridLayout inside another GridLayout (a
-      // GridLayout's only legal child is Panel/Text/Component — see below — so a
-      // nested grid is rejected both ways).
-      if (parentTag !== "Panel" && parentTag !== "View") {
-        throw new GuiParseError("<GridLayout> may only appear as a child of <Panel> or <View>");
-      }
-    }
+    checkPlacement(tag, parentTag);
 
     const node: GuiNode = {
       nodeId: mintNodeId(),
@@ -307,60 +381,51 @@ export function parseGui(xml: string): GuiNode {
       attrs: normalizeLegacyAttrs(tag, token.attrs),
       children: [],
     };
+    if (comments.length > 0) node.comments = comments;
 
     if (token.selfClosing) return node;
 
-    if (tag === "Component") {
-      // A <Component> with an explicit body is only valid if that body is empty.
-      // Parse to its matching close, rejecting any child element.
-      while (pos < tokens.length) {
-        const next = tokens[pos];
-        if (next.kind === "close") {
-          if (next.tag !== tag)
-            throw new GuiParseError(`Mismatched closing tag </${next.tag}> (expected </${tag}>)`);
-          pos += 1;
-          return node;
-        }
-        if (next.kind === "open" && IGNORED_TAGS.has(next.tag)) {
-          skipIgnoredElement();
-          continue;
-        }
-        throw new GuiParseError("<Component> cannot have children");
-      }
-      throw new GuiParseError(`Unclosed <${tag}>`);
-    }
-
+    const childless = tag === "Component" || tag === "Prompt";
+    // Comments before an ignored <Event> carry over to the next real element.
+    let carried: string[] = [];
     while (pos < tokens.length) {
+      const pending = [...carried, ...takeComments()];
+      carried = [];
       const next = tokens[pos];
+      if (!next) break;
       if (next.kind === "close") {
         if (next.tag !== tag) {
           throw new GuiParseError(`Mismatched closing tag </${next.tag}> (expected </${tag}>)`);
         }
         pos += 1;
+        if (pending.length > 0) node.trailingComments = pending;
         return node;
       }
       if (next.kind === "open" && IGNORED_TAGS.has(next.tag)) {
         // Ignored elements (e.g. <Event>) are dropped wholesale — never a child.
+        // Comments before one stay pending for the next real element.
         skipIgnoredElement();
+        carried = pending;
         continue;
       }
-      const child = parseElement(tag);
+      if (childless) throw new GuiParseError(`<${tag}> cannot have children`);
+
+      const child = parseElement(tag, pending);
       node.children.push(child);
 
       if (tag === "GridLayout") {
-        // A GridLayout repeats a SINGLE child, whose tag must be one of
-        // Panel | Text | Component.
+        // A GridLayout repeats a SINGLE child of one of GRID_CHILD_TAGS.
         if (!GRID_CHILD_TAGS.has(child.tag)) {
           throw new GuiParseError(
-            `<GridLayout> may only contain a <Panel>, <Text>, or <Component> child, found <${child.tag}>`,
+            `<GridLayout> may only contain a <Panel>, <Text>, <Component>, or <Glyph> child, found <${child.tag}>`,
           );
         }
         if (node.children.length > 1) {
           throw new GuiParseError("<GridLayout> may have at most one child element");
         }
-      } else if ((tag === "Panel" || tag === "View") && child.tag === "GridLayout") {
-        // A Panel/View may contain at most ONE GridLayout among its children
-        // (a grid fills its container, so sibling grids are meaningless).
+      } else if (child.tag === "GridLayout") {
+        // A container may hold at most ONE GridLayout among its children (a grid
+        // fills its container, so sibling grids are meaningless).
         if (node.children.filter((c) => c.tag === "GridLayout").length > 1) {
           throw new GuiParseError(`<${tag}> may contain at most one <GridLayout> child`);
         }
@@ -370,13 +435,16 @@ export function parseGui(xml: string): GuiNode {
     throw new GuiParseError(`Unclosed <${tag}>`);
   }
 
-  const root = parseElement(null);
+  const leading = takeComments();
+  const root = parseElement(null, leading);
   if (root.tag !== "View") {
     throw new GuiParseError(`Top-level element must be <View>, found <${root.tag}>`);
   }
+  const after = takeComments();
   if (pos !== tokens.length) {
     throw new GuiParseError("Unexpected content after the top-level element");
   }
+  if (after.length > 0) root.afterComments = after;
   return root;
 }
 
@@ -388,11 +456,16 @@ const INDENT = "  ";
 
 /**
  * Serialize a GuiNode tree back to XML text. Attributes are written back
- * verbatim (escaped only as needed for XML validity) and `nodeId` is omitted.
- * A node with no children is written as a self-closing tag.
+ * verbatim (escaped only as needed for XML validity), comments are written where
+ * they were parsed, and `nodeId` is omitted. A node with no children (and no
+ * trailing comments) is written as a self-closing tag.
  */
 export function serializeGui(root: GuiNode): string {
   const lines: string[] = [];
+
+  function writeComments(comments: string[] | undefined, pad: string): void {
+    for (const text of comments ?? []) lines.push(`${pad}<!--${text}-->`);
+  }
 
   function write(node: GuiNode, depth: number): void {
     const pad = INDENT.repeat(depth);
@@ -400,17 +473,20 @@ export function serializeGui(root: GuiNode): string {
       .map(([key, value]) => ` ${key}="${escapeXml(value)}"`)
       .join("");
 
-    if (node.children.length === 0) {
+    writeComments(node.comments, pad);
+    if (node.children.length === 0 && !node.trailingComments?.length) {
       lines.push(`${pad}<${node.tag}${attrs}/>`);
       return;
     }
 
     lines.push(`${pad}<${node.tag}${attrs}>`);
     for (const child of node.children) write(child, depth + 1);
+    writeComments(node.trailingComments, INDENT.repeat(depth + 1));
     lines.push(`${pad}</${node.tag}>`);
   }
 
   write(root, 0);
+  writeComments(root.afterComments, "");
   return `${lines.join("\n")}\n`;
 }
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALL_HANDLER_ATTRS,
+  canCapture,
   FOCUS_HANDLER_ATTRS,
   hasFocusHandlers,
   hasTooltip,
@@ -102,7 +104,7 @@ describe("isModal (pugixml as_bool, first-char only)", () => {
   });
 });
 
-describe("isHitTestable (SupportsMouseEvents || HasTooltip || IsModal — XGUI.cpp:20)", () => {
+describe("isHitTestable (mouse || tooltip || modal || WantsFocus || CanCapture — FindTopmostElements)", () => {
   it("is false for an inert element", () => {
     expect(isHitTestable(panel({ id: "x" }))).toBe(false);
   });
@@ -119,31 +121,83 @@ describe("isHitTestable (SupportsMouseEvents || HasTooltip || IsModal — XGUI.c
     expect(isHitTestable(panel({ modal: "true" }))).toBe(true);
   });
 
-  it("focus-handler-only element is NOT hit-testable (focus does not grant hit-test)", () => {
+  it("a focusable element is hit-testable, so hover can focus it", () => {
+    expect(isHitTestable(panel({ onFocus: "f" }))).toBe(true);
+    expect(isHitTestable(panel({ focusable: "true" }))).toBe(true);
+  });
+
+  it("a capture handler makes the element hit-testable", () => {
+    expect(isHitTestable(panel({ onCapture: "c" }))).toBe(true);
+    expect(isHitTestable(panel({ onRelease: "r" }))).toBe(true);
+  });
+
+  it("key and blur handlers alone don't make an element hit-testable", () => {
     expect(isHitTestable(panel({ onKeyPressed: "key" }))).toBe(false);
-    expect(isHitTestable(panel({ onFocus: "f" }))).toBe(false);
     expect(isHitTestable(panel({ onBlur: "b" }))).toBe(false);
+    expect(isHitTestable(panel({ onDismiss: "d" }))).toBe(false);
   });
 });
 
-describe("isFocusable (ReceivesFocus = bModal || bReceivesFocus — XGUI.h:155)", () => {
-  it("mouse-only element is NOT focusable", () => {
-    expect(isFocusable(panel({ onMouseClicked: "click" }))).toBe(false);
+describe("isFocusable (WantsFocus, L2)", () => {
+  it.each([
+    ["onMouseClicked", { onMouseClicked: "click" }],
+    ["a tooltip", { tooltip: "tip.xml" }],
+    ["onFocus", { onFocus: "f" }],
+  ])("is focusable with %s", (_label, attrs) => {
+    expect(isFocusable(panel(attrs))).toBe(true);
   });
 
-  it.each(FOCUS_HANDLER_ATTRS)("is focusable with a %s handler", (attr) => {
-    expect(isFocusable(panel({ [attr]: "handler" }))).toBe(true);
+  it.each([
+    ["onKeyPressed", { onKeyPressed: "k" }],
+    ["onBlur", { onBlur: "b" }],
+    ["modal", { modal: "true" }],
+    ["hover handlers", { onMouseEntered: "e", onMouseExited: "x" }],
+    ["capture handlers", { onCapture: "c", onRelease: "r" }],
+  ])("is NOT focusable with only %s", (_label, attrs) => {
+    expect(isFocusable(panel(attrs))).toBe(false);
   });
 
-  it("modal element is focusable even without focus handlers", () => {
-    expect(isFocusable(panel({ modal: "true" }))).toBe(true);
+  it('focusable="false" takes a clickable element off the focus graph (the close X)', () => {
+    expect(isFocusable(panel({ onMouseClicked: "clicked", focusable: "false" }))).toBe(false);
   });
 
-  it("tooltip-only element is NOT focusable (hit-testable but not focus)", () => {
-    expect(isFocusable(panel({ tooltip: "tip.xml" }))).toBe(false);
+  it('focusable="true" makes an element with no handlers focusable', () => {
+    expect(isFocusable(panel({ focusable: "true" }))).toBe(true);
+  });
+
+  it("reads focusable with as_bool: an empty or unrecognised value is false", () => {
+    expect(isFocusable(panel({ onMouseClicked: "c", focusable: "" }))).toBe(false);
+    expect(isFocusable(panel({ onMouseClicked: "c", focusable: "on" }))).toBe(false);
+    expect(isFocusable(panel({ focusable: "yes" }))).toBe(true);
   });
 
   it("inert element is not focusable", () => {
     expect(isFocusable(panel({}))).toBe(false);
+  });
+});
+
+describe("canCapture", () => {
+  it("is true with onCapture or onRelease, false otherwise", () => {
+    expect(canCapture(panel({ onCapture: "c" }))).toBe(true);
+    expect(canCapture(panel({ onRelease: "r" }))).toBe(true);
+    expect(canCapture(panel({ onFocus: "f", onBlur: "b" }))).toBe(false);
+    expect(canCapture(panel({ onCapture: "" }))).toBe(false);
+  });
+});
+
+describe("ALL_HANDLER_ATTRS", () => {
+  it("lists the engine's ten handlers in FInputHandlers order", () => {
+    expect(ALL_HANDLER_ATTRS).toEqual([
+      "onMouseMoved",
+      "onMouseEntered",
+      "onMouseExited",
+      "onMouseClicked",
+      "onKeyPressed",
+      "onFocus",
+      "onBlur",
+      "onCapture",
+      "onRelease",
+      "onDismiss",
+    ]);
   });
 });

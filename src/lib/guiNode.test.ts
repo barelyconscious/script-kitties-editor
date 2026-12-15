@@ -316,18 +316,18 @@ describe("GridLayout structural rules", () => {
     expect(root.children[0].children).toEqual([]);
   });
 
-  it("rejects a GridLayout under a parent other than Panel/View (e.g. Text)", () => {
+  it("rejects a GridLayout under a parent other than Panel/Glyph/View (e.g. Text)", () => {
     expect(() =>
       parseGui(`<View><Text id="t"><GridLayout><Panel id="p"/></GridLayout></Text></View>`),
-    ).toThrow(/child of <Panel> or <View>/);
+    ).toThrow(/child of <Panel>, <Glyph> or <View>/);
   });
 
   it("rejects a nested GridLayout (a grid cannot contain another grid)", () => {
     // The inner GridLayout is rejected because its parent is a GridLayout, not
-    // Panel/View — nesting is forbidden two ways.
+    // Panel/Glyph/View — nesting is forbidden two ways.
     expect(() =>
       parseGui(`<View><GridLayout><GridLayout><Panel id="p"/></GridLayout></GridLayout></View>`),
-    ).toThrow(/child of <Panel> or <View>/);
+    ).toThrow(/child of <Panel>, <Glyph> or <View>/);
   });
 
   it("rejects more than one GridLayout among a View's children", () => {

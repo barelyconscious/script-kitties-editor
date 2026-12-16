@@ -2021,7 +2021,8 @@
           "text": "When any creature is knocked out within 3 tiles, heal 20% of maximum health and gain 2 AP. You can't be healed by allies.",
           "tint": "violet",
           "start": false,
-          "startName": ""
+          "startName": "",
+          "script": "keystone_garbage_collector.lua"
         },
         {
           "id": "n192",

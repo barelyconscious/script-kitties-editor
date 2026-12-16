@@ -2820,22 +2820,10 @@ const guiTypes = (): ApiItem[] => [
         ],
       },
       {
-        name: "setPadding",
-        type: "method",
-        documentation: "Sets padding.",
-        args: [{ name: "padding", type: "int" }],
-      },
-      {
         name: "setTexture",
         type: "method",
         documentation: "Sets the background texture.",
         args: [{ name: "texture", type: "string" }],
-      },
-      {
-        name: "setTrim",
-        type: "method",
-        documentation: "Sets the widget trim.",
-        args: [{ name: "trim", type: "WidgetTrim" }],
       },
       {
         name: "setColor",
@@ -2854,12 +2842,6 @@ const guiTypes = (): ApiItem[] => [
         type: "method",
         documentation: "Sets the border color.",
         args: [{ name: "color", type: "Color" }],
-      },
-      {
-        name: "setBorderSize",
-        type: "method",
-        documentation: "Sets the border size.",
-        args: [{ name: "size", type: "int" }],
       },
       {
         name: "registerEvent",
@@ -2899,47 +2881,6 @@ const guiTypes = (): ApiItem[] => [
         type: "method",
         documentation: "Sets the font size.",
         args: [{ name: "size", type: "int" }],
-      },
-      {
-        name: "setTextAlign",
-        type: "method",
-        documentation: "Sets the text alignment.",
-        args: [{ name: "align", type: "TextAlignment" }],
-      },
-    ],
-  },
-  {
-    name: "WidgetTrim",
-    type: "object",
-    tags: ["gui"],
-    documentation:
-      "A reusable widget trim. Construct with WidgetTrim.new(borderSize, color, backgroundColor, borderColor).",
-    members: [
-      { name: "borderSize", type: "property", documentation: "The border size.", detail: "int" },
-      { name: "color", type: "property", documentation: "The foreground color.", detail: "Color" },
-      {
-        name: "backgroundColor",
-        type: "property",
-        documentation: "The background color.",
-        detail: "Color",
-      },
-      {
-        name: "borderColor",
-        type: "property",
-        documentation: "The border color.",
-        detail: "Color",
-      },
-      {
-        name: "new",
-        type: "function",
-        documentation: "Constructs a WidgetTrim.",
-        args: [
-          { name: "borderSize", type: "int" },
-          { name: "color", type: "Color" },
-          { name: "backgroundColor", type: "Color" },
-          { name: "borderColor", type: "Color" },
-        ],
-        returns: { type: "WidgetTrim" },
       },
     ],
   },
@@ -3074,6 +3015,41 @@ const systemTypes = (): ApiItem[] => [
         documentation: "Whether the binding was released this frame.",
         args: [{ name: "binding", type: "Key" }],
         returns: { type: "bool" },
+      },
+      {
+        name: "activeDevice",
+        type: "function",
+        documentation:
+          'The device the player is using: "pad" or "keyboardMouse". Filtered against stick drift and mouse jitter, so it changes on deliberate input only. Called on the type, not an instance: Input.activeDevice().',
+        returns: { type: "string" },
+        insertText: "Input.activeDevice()",
+      },
+    ],
+  },
+  {
+    name: "Glyph",
+    type: "library",
+    tags: ["input", "gui"],
+    documentation:
+      'Button and key prompts for screens that draw their own (an XGUI screen can use a <Glyph> element instead, which follows the device by itself). A binding is its name ("UI_SELECT", the enum without B_) or a Key/KeyBinding value; an unknown name is a Lua error. Results follow the device and pad family in use when called, so re-read them when the device changes.',
+    members: [
+      {
+        name: "image",
+        type: "function",
+        documentation:
+          "The pad glyph's sprite name for the device in use, e.g. `glyphs/ps_a`, for an XGUI element's setTexture. nil when there's no art: on keys (use Glyph.text), or a pad button with no image in its family or the generic one. LGUI's setTexture takes assets.json names and can't show it.",
+        args: [{ name: "binding", type: "string | Key" }],
+        returns: { type: "string?" },
+        insertText: 'Glyph.image("${1:UI_SELECT}")',
+      },
+      {
+        name: "text",
+        type: "function",
+        documentation:
+          "The prompt as text: a bracketed key cap on keys (`[Space]`, `[Esc]`), or the pad button's label in its family (`Cross`, `A`). Empty when nothing is bound.",
+        args: [{ name: "binding", type: "string | Key" }],
+        returns: { type: "string" },
+        insertText: 'Glyph.text("${1:UI_SELECT}")',
       },
     ],
   },
@@ -3598,10 +3574,11 @@ const globals = (): ApiItem[] => [
   },
   // --- Input ---
   {
-    name: "IsGamepadConnected",
+    name: "IsUsingGamepad",
     type: "function",
     tags: ["input"],
-    documentation: "Whether a gamepad is connected.",
+    documentation:
+      'Whether a pad is the device in use (the last deliberate input came from a pad), for choosing pad or key prompts. Same answer as Input.activeDevice() == "pad".',
     returns: { type: "bool" },
   },
   // --- GUI construction ---
@@ -3733,26 +3710,40 @@ const selfApi = (): ApiItem => ({
 // the engine (see src/lib/guiInteraction.ts, which cites the engine file:line).
 // ---------------------------------------------------------------------------
 
-/** Which element tags accept the mouse + focus (non-key) input handlers. */
-const INPUT_HANDLER_TAGS = "Panel · Text · Component";
+/** Which element tags accept the input handlers (everything but onKeyPressed on the View). */
+const INPUT_HANDLER_TAGS = "Panel · Text · Glyph · Component";
 /** onKeyPressed is additionally accepted on the root View (unfocused key events). */
-const KEY_HANDLER_TAGS = "View · Panel · Text · Component";
+const KEY_HANDLER_TAGS = "View · Panel · Text · Glyph · Component";
+/** Tags that take the navigation attributes (a <Component> tag passes them to its top-level elements). */
+const NAV_TAGS = "Panel · Text · Glyph · PromptBar · Component";
+/** Tags whose own element reads the attribute (XWidget); a <Component> tag doesn't. */
+const ELEMENT_TAGS = "Panel · Text · Glyph · PromptBar";
+
+/** One documented XML attribute in the XGUI reference. */
+const attr = (name: string, detail: string, documentation: string): ApiItem => ({
+  name,
+  type: "property",
+  detail,
+  documentation,
+});
 
 const xguiInteraction = (): ApiItem => ({
   name: "XGUI Interaction",
   type: "namespace",
   tags: ["xgui", "gui"],
   documentation:
-    "GUI component interaction attributes — the mouse/key/focus handlers, `modal`, and tooltip attributes an element can carry, how the engine derives hit-testing and focus from them, and the Lua handler signatures. These are XML attributes on a component's elements (authored in the GUI editor), documented here so the reference and future intellisense share one source.",
+    "GUI component interaction attributes — the mouse/key/focus handlers, focus and navigation settings, `modal`, tooltip attributes and the prompt elements an element can carry, how the engine derives hit-testing and focus from them, and the Lua handler signatures. These are XML attributes on a component's elements (authored in the GUI editor), documented here so the reference and future intellisense share one source.",
   examples: [
     {
       title: "Handler families (controller table)",
       code: `return function(view)
     return {
-        -- input handlers: mouse clicks/moves + focus/blur -> (self, mouse)
-        onBuyClicked = function(self, mouse) end,
-        -- key handler: onKeyPressed -> (self, input); 2nd arg not yet frozen engine-side
-        onKeyPressed = function(self, input) end,
+        -- element handlers (mouse, key, focus, capture, dismiss) -> (self).
+        -- The engine's Exec passes only the element today; a mouse or input
+        -- 2nd parameter arrives as nil.
+        onBuyClicked = function(self) end,
+        focused = function(self) end,
+        requestClose = function(self) end,
         -- <Event handler="..."> -> (payload); no self
         onItemBought = function(payload) end,
     }
@@ -3764,77 +3755,154 @@ end`,
       name: "attributes",
       type: "namespace",
       documentation:
-        "The interaction attributes and which element tags accept each. Handler values are LITERAL controller-function names (never a {token}); `modal` is a literal boolean; `tooltip` is a component ref; `tooltipData` is a binding.",
+        "The interaction attributes and which element tags accept each. Handler values are LITERAL controller-function names (never a {token}); `modal`, `focusable`, `defaultFocus`, `tabStrip` and `hideWithMouse` are literal booleans; the nav ids are literal ids; `enabled`, `selected` and `confirmLabel` bind; `tooltip` is a component ref; `tooltipData` is a binding.",
+      members: [
+        attr(
+          "onMouseClicked",
+          INPUT_HANDLER_TAGS,
+          "Fires when the element is clicked, or confirmed (Select) while focused. Makes the element focusable and hit-testable.",
+        ),
+        attr(
+          "onMouseEntered",
+          INPUT_HANDLER_TAGS,
+          "Fires when the cursor enters the element (raw hover; focus follows hover separately). Makes the element hit-testable.",
+        ),
+        attr(
+          "onMouseExited",
+          INPUT_HANDLER_TAGS,
+          "Fires when the cursor leaves the element. Makes the element hit-testable.",
+        ),
+        attr(
+          "onMouseMoved",
+          INPUT_HANDLER_TAGS,
+          "Fires as the cursor moves over the element. Makes the element hit-testable.",
+        ),
+        attr(
+          "onKeyPressed",
+          KEY_HANDLER_TAGS,
+          "Fires on a key press while the element is focused; the root View also receives key events nothing else handles. Doesn't make the element focusable. A screen with an onKeyPressed handler hides its prompt bar's Back prompt.",
+        ),
+        attr(
+          "onFocus",
+          INPUT_HANDLER_TAGS,
+          "Fires when navigation focus arrives (a direction, a tab, a click, or hover after a short dwell). function(self). Makes the element focusable.",
+        ),
+        attr(
+          "onBlur",
+          INPUT_HANDLER_TAGS,
+          "Fires when navigation focus leaves the element. function(self).",
+        ),
+        attr(
+          "onCapture",
+          INPUT_HANDLER_TAGS,
+          "Click-to-capture: fires when a click picks this element up (the ability editor's item slot). function(self). Makes the element hit-testable.",
+        ),
+        attr(
+          "onRelease",
+          INPUT_HANDLER_TAGS,
+          "Click-to-capture: fires when the captured element is dropped (another click, or Back). function(self).",
+        ),
+        attr(
+          "onDismiss",
+          INPUT_HANDLER_TAGS,
+          "On a modal: fires when Back is pressed while this modal is the visible one (close the modal here). A modal without it ignores Back. function(self).",
+        ),
+        attr(
+          "modal",
+          INPUT_HANDLER_TAGS,
+          "Literal boolean. Read PRE-binding via pugixml as_bool, which inspects ONLY the first character: truthy for 1, t/T, y/Y (so true / yes / 1 all work). NOTE: \"on\" is FALSY ('o' isn't in the set). A {token} never resolves here. While a modal shows, focus and hit-testing are limited to it and what's painted after it. A modal is hit-testable but not focusable by itself.",
+        ),
+        attr(
+          "focusable",
+          NAV_TAGS,
+          'Literal boolean override of the focus rule: "false" takes a clickable element off the direction graph (the close X), "true" makes one with no handlers focusable. On a <Component> tag it applies to the component\'s top-level elements.',
+        ),
+        attr(
+          "defaultFocus",
+          NAV_TAGS,
+          "Literal boolean: where focus starts when the screen or a modal opens. On a container, <Component> or grid template it marks every focusable element inside. Without one, focus starts on the first focusable element in reading order.",
+        ),
+        attr(
+          "enabled",
+          NAV_TAGS,
+          "Bindable boolean (default true). A disabled element stays focusable, so its tooltip can say why, but confirm and click do nothing. How it looks is up to the screen for now.",
+        ),
+        attr(
+          "navUp",
+          NAV_TAGS,
+          "Literal id: where Up goes from here, overriding the spatial search. Resolved within the same component first, then the screen. Same for navDown, navLeft, navRight.",
+        ),
+        attr("navDown", NAV_TAGS, "Literal id: where Down goes from here. See navUp."),
+        attr("navLeft", NAV_TAGS, "Literal id: where Left goes from here. See navUp."),
+        attr("navRight", NAV_TAGS, "Literal id: where Right goes from here. See navUp."),
+        attr(
+          "wrap",
+          NAV_TAGS,
+          'On a container: horizontal, vertical or both makes edge moves wrap within it, in reading order. On <Text>, wrap is also word wrap ("false" turns it off).',
+        ),
+        attr(
+          "tabStrip",
+          NAV_TAGS,
+          "Literal boolean on a container: its children are the screen's tabs, switched with LB/RB or Q/E. Each tab is the nearest element under a child with a `selected` attribute.",
+        ),
+        attr("selected", ELEMENT_TAGS, "Bindable boolean: marks the current tab of a tabStrip."),
+        attr(
+          "returnFocusTo",
+          NAV_TAGS,
+          "Literal id: where focus goes when a modal this element opened closes and its list cell no longer shows the same item (the save selector's delete row). Resolved like navUp.",
+        ),
+        attr(
+          "confirmLabel",
+          ELEMENT_TAGS,
+          "Bindable text: what the prompt bar's Select prompt says while this element or a descendant has focus. The nearest element with the attribute decides; an empty value hides the Select prompt (confirm does nothing there).",
+        ),
+        attr(
+          "hideWithMouse",
+          ELEMENT_TAGS,
+          "Literal boolean: hidden while the mouse is the device in use. The prompt bar uses it.",
+        ),
+        attr(
+          "itemKey",
+          "GridLayout",
+          "The field of each item that identifies it across model changes, so focus stays on the same item when a list re-sorts or refreshes. Without it, focus follows the item's Lua identity, then the same index.",
+        ),
+        attr(
+          "tooltip",
+          INPUT_HANDLER_TAGS,
+          'A tooltip component reference (resolved by basename), e.g. tooltip="gui.kittypacks-tooltip.xml". The tooltip shows while the element has focus. A non-empty tooltip makes the element focusable and hit-testable.',
+        ),
+        attr(
+          "tooltipData",
+          INPUT_HANDLER_TAGS,
+          'A whole-value binding (e.g. tooltipData="{$.creature}") seeding the tooltip component\'s root model. Has no effect without a tooltip; a bare literal never binds (wrap the model path as {$.path}).',
+        ),
+      ],
+    },
+    {
+      name: "elements",
+      type: "namespace",
+      documentation: "Prompt elements (XGUI v2 step 3).",
       members: [
         {
-          name: "onMouseClicked",
+          name: "Glyph",
           type: "property",
-          detail: INPUT_HANDLER_TAGS,
+          detail: 'binding="UI_SELECT"',
           documentation:
-            "Fires when the element is clicked. Input handler: function(self, mouse). Makes the element hit-testable.",
+            "A Panel that shows the glyph for `binding` (a binding name, or a {token}): the pad button's art while a pad is in use, else a key cap with the key's name, and updates when the device changes. Defaults: size 0,0,20,20, fontSize 16, color TextDefault. A key cap wider than the box grows rightwards, or about its centre / leftwards with textAlign CENTER / RIGHT. Holds children like a Panel (component_prompt.xml nests its label).",
         },
         {
-          name: "onMouseEntered",
+          name: "PromptBar",
           type: "property",
-          detail: INPUT_HANDLER_TAGS,
+          detail: "<Prompt action label/> children",
           documentation:
-            "Fires when the cursor enters the element. Input handler: function(self, mouse). Makes the element hit-testable.",
+            "A Panel whose <Prompt> children become glyph + label pairs, laid out right to left from the box's right edge, with the backing shrunk to fit. The UI_SELECT prompt shows the focused element's confirmLabel; UI_BACK hides where Back does nothing. Use the shared component_prompt_bar.xml.",
         },
         {
-          name: "onMouseExited",
+          name: "Prompt",
           type: "property",
-          detail: INPUT_HANDLER_TAGS,
+          detail: "PromptBar child",
           documentation:
-            "Fires when the cursor leaves the element. Input handler: function(self, mouse). Makes the element hit-testable.",
-        },
-        {
-          name: "onMouseMoved",
-          type: "property",
-          detail: INPUT_HANDLER_TAGS,
-          documentation:
-            "Fires as the cursor moves over the element. Input handler: function(self, mouse). Makes the element hit-testable.",
-        },
-        {
-          name: "onKeyPressed",
-          type: "property",
-          detail: KEY_HANDLER_TAGS,
-          documentation:
-            "Fires on a key press while the element is focused; the root View also receives UNFOCUSED key events. Key handler: function(self, input) — the 2nd arg is not yet frozen engine-side. Grants focus.",
-        },
-        {
-          name: "onFocus",
-          type: "property",
-          detail: INPUT_HANDLER_TAGS,
-          documentation:
-            "Fires when the element gains keyboard focus. Input handler: function(self, mouse). Grants focus.",
-        },
-        {
-          name: "onBlur",
-          type: "property",
-          detail: INPUT_HANDLER_TAGS,
-          documentation:
-            "Fires when the element loses keyboard focus. Input handler: function(self, mouse). Grants focus.",
-        },
-        {
-          name: "modal",
-          type: "property",
-          detail: INPUT_HANDLER_TAGS,
-          documentation:
-            "Literal boolean hit/focus policy. Read PRE-binding via pugixml as_bool, which inspects ONLY the first character: truthy for 1, t/T, y/Y (so true / yes / 1 all work). NOTE: \"on\" is FALSY ('o' isn't in the set). A {token} never resolves here — modal is read straight off the XML. A modal element is hit-testable AND receives focus.",
-        },
-        {
-          name: "tooltip",
-          type: "property",
-          detail: INPUT_HANDLER_TAGS,
-          documentation:
-            'A tooltip component reference (resolved by basename), e.g. tooltip="gui.kittypacks-tooltip.xml". A non-empty tooltip makes the element hit-testable — a tooltip-only element still eats clicks.',
-        },
-        {
-          name: "tooltipData",
-          type: "property",
-          detail: INPUT_HANDLER_TAGS,
-          documentation:
-            'A whole-value binding (e.g. tooltipData="{$.creature}") seeding the tooltip component\'s root model. Has no effect without a tooltip; a bare literal never binds (wrap the model path as {$.path}).',
+            "One prompt of a <PromptBar>: action (a binding name, e.g. UI_BACK) and label (static text).",
         },
       ],
     },
@@ -3848,13 +3916,13 @@ end`,
           name: "hit-testable",
           type: "property",
           documentation:
-            "The engine tests the element under the cursor when it has ANY mouse handler (onMouseClicked/Entered/Exited/Moved), OR a tooltip, OR is modal. The non-obvious clause: a tooltip-only element (no handlers) is STILL hit-testable — it eats clicks.",
+            "The engine tests the element under the cursor when it has ANY mouse handler (onMouseClicked/Entered/Exited/Moved), a tooltip, is modal, is focusable, or has onCapture/onRelease. A tooltip-only element still eats clicks.",
         },
         {
           name: "focusable",
           type: "property",
           documentation:
-            "The element can receive keyboard focus when it has a key/focus/blur handler (onKeyPressed / onFocus / onBlur), OR is modal — modal grants focus per XGUI.h:155. Mouse handlers do NOT grant focus.",
+            'Focus can land on a visible element (within the modal\'s scope while one shows) that has onMouseClicked, a tooltip, or onFocus, unless focusable="false"; focusable="true" makes any element focusable. Modal and onKeyPressed don\'t make an element focusable.',
         },
       ],
     },

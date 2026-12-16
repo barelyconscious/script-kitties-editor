@@ -1,0 +1,5 @@
+<View>
+  <Glyph id="glyph" binding="{$.binding}" position="0,0,0,0">
+    <Text id="label" position="1,0,6,-3" size="0,0,300,20" text="{$.label}" color="TextDefault"/>
+  </Glyph>
+</View>

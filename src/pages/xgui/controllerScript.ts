@@ -59,7 +59,7 @@ export function normalizeControllerFileName(input: string): string {
  * The controller-function names a controller source EXPORTS — the candidate
  * handler names the Properties panel's `handler` dropdown offers (#504) and the
  * handler-exists lint checks (B4). A controller is shaped as
- * `return function(view) … return { name = function(self, mouse) … end, … } end`,
+ * `return function(view) … return { name = function(self) … end, … } end`,
  * so its exports are the keys of the returned table literal.
  *
  * This is a REGEX-level parse, deliberately not a Lua parser: it matches every

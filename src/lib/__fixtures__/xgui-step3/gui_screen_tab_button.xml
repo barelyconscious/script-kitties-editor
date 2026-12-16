@@ -1,0 +1,5 @@
+<View controller="gui_screen_tab_button_controller.lua">
+  <Panel id="background" position="0,0,0,0" size="1,1,0,0" texture="gui_screen_tab.png" selected="{$.selected}" onMouseClicked="clicked" onMouseEntered="entered" onMouseExited="exited"/>
+  <Panel id="selectedBackground" position="0,0,0,0" size="1,1,0,0" texture="gui_screen_tab_selected.png" visible="{$.selected}"/>
+  <Text id="tabText" position="0,0,0,12" size="1,1,0,0" text="{$.text}" color="TextDefault" textAlign="CENTER" fontSize="16"/>
+</View>

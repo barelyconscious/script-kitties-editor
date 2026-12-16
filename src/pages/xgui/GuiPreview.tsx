@@ -66,6 +66,16 @@ import {
   type ViewTransform,
 } from "../../lib/guiGeometry";
 import {
+  GLYPH_DEFAULT_FONT_SIZE,
+  GLYPH_DEFAULT_SIZE,
+  KEY_CAP_PAD_X,
+  keyCapFor,
+  PROMPT_BAR_PAD,
+  PROMPT_BAR_SPACING,
+  PROMPT_GLYPH_GAP,
+  PROMPT_LABEL_DROP,
+} from "../../lib/guiGlyph";
+import {
   cellGeometryFixed,
   DEFAULT_CELL_SIZE,
   parseGridDimension,
@@ -91,9 +101,18 @@ import {
 /** The DOM attribute marking a `<Component>` mount's missing/recursive placeholder. */
 export const PLACEHOLDER_ATTR = "data-gui-placeholder";
 
-/** A box-producing element tag. `View` is the stage; `GridLayout` is non-visual. */
+/**
+ * A box-producing element tag. `View` is the stage; `GridLayout` is non-visual; a
+ * `<Prompt>` draws inside its `<PromptBar>`'s box (see {@link PromptBarBacking}).
+ */
 function isVisualTag(tag: GuiNode["tag"]): boolean {
-  return tag === "Panel" || tag === "Text" || tag === "Component";
+  return (
+    tag === "Panel" ||
+    tag === "Text" ||
+    tag === "Component" ||
+    tag === "Glyph" ||
+    tag === "PromptBar"
+  );
 }
 
 /** Default text color when `color` is absent (design default). */
@@ -129,6 +148,148 @@ const PREVIEW_TEXT_FONT = '"BaconSans", sans-serif';
  * height so multi-line text boxes fill the same vertical footprint as in-game.
  */
 const PREVIEW_TEXT_LINE_GAP = 6;
+
+/**
+ * The engine's defaults for a `<Glyph>` attribute that is ABSENT (`GUILoader::GetGlyph`):
+ * the pad art's 20x20 box, XSmall text and the TextDefault palette color. Applied
+ * before resolution so the palette name resolves like an authored one. An attribute
+ * present but empty is left alone, as the engine only defaults missing ones.
+ */
+const GLYPH_DEFAULT_ATTRS: Readonly<Record<string, string>> = {
+  size: GLYPH_DEFAULT_SIZE,
+  fontSize: String(GLYPH_DEFAULT_FONT_SIZE),
+  color: "TextDefault",
+};
+
+/** The default font size of a `<Text>` with no `fontSize` (`text::FontSizes::Small`). */
+const ENGINE_SMALL_FONT_SIZE = 18;
+
+/**
+ * A key cap: the key's name in a 1px frame of the text color on a dark fill, as the
+ * engine draws a `<Glyph>` with no pad art (`GUI::RenderNode`). The editor always
+ * previews keys (see `lib/guiGlyph.ts`), so this is every glyph's look here. At least
+ * `minWidth` wide (the glyph box) and as wide as the text plus `KEY_CAP_PAD_X` a side
+ * (`LayoutKeyCap`). The frame is an inset shadow, not a border, so it sits inside
+ * the box like the engine's outline and leaves the width to the text.
+ */
+function KeyCap({
+  cap,
+  color,
+  fontSize,
+  style,
+}: {
+  cap: string;
+  color: string | undefined;
+  fontSize: number;
+  style?: CSSProperties;
+}) {
+  return (
+    <div
+      className="pointer-events-none"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        boxSizing: "border-box",
+        padding: `0 ${KEY_CAP_PAD_X}px`,
+        whiteSpace: "nowrap",
+        backgroundColor: "rgba(0,0,0,0.784)",
+        boxShadow: color ? `inset 0 0 0 1px ${color}` : undefined,
+        color,
+        fontFamily: PREVIEW_TEXT_FONT,
+        fontSize: `${fontSize}px`,
+        lineHeight: `${fontSize}px`,
+        ...style,
+      }}
+    >
+      {cap}
+    </div>
+  );
+}
+
+/**
+ * A `<PromptBar>`'s backing and prompts. The engine (`GUI::LayoutPromptBar`) lays the
+ * prompts out right to left from the bar box's right edge, each a glyph then its
+ * label, and shrinks the backing (the bar's background and border) to fit, so the bar
+ * stays anchored at its right edge. Here a right-anchored flex row does the same.
+ *
+ * Static preview: every prompt shows with its own `label`. At runtime a UI_SELECT
+ * prompt shows the focused element's `confirmLabel` instead (and hides when that is
+ * empty or nothing is focused), a UI_BACK prompt hides where back does nothing, and
+ * the whole bar hides while the mouse is in use (`hideWithMouse`).
+ */
+function PromptBarBacking({
+  node,
+  attrs,
+  textColor,
+  selectedNodeId,
+}: {
+  node: GuiNode;
+  attrs: Readonly<Record<string, string>>;
+  textColor: string | undefined;
+  selectedNodeId: string | null;
+}) {
+  const backgroundColor = colorCodeToCss(attrs.backgroundColor);
+  const borderColor = colorCodeToCss(attrs.borderColor);
+  // The engine draws a 1px outline whenever borderSize > 0 (thickness isn't drawn yet).
+  const hasBorder =
+    borderColor !== undefined && borderColor !== "transparent" && Number(attrs.borderSize) > 0;
+  const prompts = node.children.filter((c) => c.tag === "Prompt");
+  if (prompts.length === 0) return null;
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 0,
+        right: 0,
+        height: "100%",
+        display: "flex",
+        alignItems: "center",
+        gap: `${PROMPT_BAR_SPACING}px`,
+        padding: `0 ${PROMPT_BAR_PAD}px`,
+        backgroundColor,
+        boxShadow: hasBorder ? `inset 0 0 0 1px ${borderColor}` : undefined,
+      }}
+    >
+      {prompts.map((prompt) => {
+        const selected = isNodeSelected(prompt.nodeId, selectedNodeId);
+        return (
+          <div
+            key={prompt.nodeId}
+            {...{ [NODE_ID_ATTR]: prompt.nodeId }}
+            data-gui-tag="Prompt"
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              height: "20px",
+              outline: selected ? "2px solid var(--ring, #3b82f6)" : undefined,
+            }}
+          >
+            <KeyCap
+              cap={keyCapFor(prompt.attrs.action ?? "")}
+              color={textColor}
+              fontSize={GLYPH_DEFAULT_FONT_SIZE}
+              style={{ height: "20px", minWidth: "20px" }}
+            />
+            <span
+              style={{
+                marginLeft: `${PROMPT_GLYPH_GAP}px`,
+                marginTop: `${PROMPT_LABEL_DROP}px`,
+                color: textColor,
+                fontFamily: PREVIEW_TEXT_FONT,
+                fontSize: `${ENGINE_SMALL_FONT_SIZE}px`,
+                lineHeight: `${ENGINE_SMALL_FONT_SIZE + PREVIEW_TEXT_LINE_GAP}px`,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {prompt.attrs.label ?? ""}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 /** Map a resolved `textAlign` value to its CSS `text-align`. */
 function cssTextAlign(value: string | undefined): CSSProperties["textAlign"] {
@@ -279,7 +440,12 @@ const GuiBox = memo(function GuiBox({
   // Resolve the whole attribute bag once against this box's flat scope: geometry,
   // colors, and text all read off the resolved values, and `unresolved` drives the
   // waiting-binding styling. The pure resolver only needs a `ResolveScope`.
-  const resolved = resolveAttrs(node.attrs, scope, palette);
+  const isGlyph = node.tag === "Glyph";
+  const resolved = resolveAttrs(
+    isGlyph ? { ...GLYPH_DEFAULT_ATTRS, ...node.attrs } : node.attrs,
+    scope,
+    palette,
+  );
   const { attrs, unresolved } = resolved;
 
   // F: texture-as-background. Load the box's RESOLVED `texture` through the shared
@@ -289,7 +455,8 @@ const GuiBox = memo(function GuiBox({
   // the div's text node + separately-positioned child elements, both above the
   // background layer). `pixelated` matches how <Sprite> renders the art. The hook
   // runs BEFORE any early return so it is called unconditionally (rules of hooks).
-  const textureName = textureToLoad(attrs.texture, !unresolved.has("texture"));
+  // A glyph's texture is the engine's to set (pad art per device), never the XML's.
+  const textureName = isGlyph ? null : textureToLoad(attrs.texture, !unresolved.has("texture"));
   const textureUrl = useSprite(textureName);
 
   // Tooltip simulation (task 515): a box that authors a non-empty `tooltip=` registers
@@ -311,8 +478,11 @@ const GuiBox = memo(function GuiBox({
     : computeBoxGeometry(attrs.position, attrs.size);
   const selected = isNodeSelected(node.nodeId, selectedNodeId);
 
-  const backgroundColor = colorCodeToCss(attrs.backgroundColor);
-  const borderColor = colorCodeToCss(attrs.borderColor);
+  // A prompt bar paints its background and border on the shrunk backing
+  // (PromptBarBacking), not across the whole box it may use.
+  const isPromptBar = node.tag === "PromptBar";
+  const backgroundColor = isPromptBar ? undefined : colorCodeToCss(attrs.backgroundColor);
+  const borderColor = isPromptBar ? undefined : colorCodeToCss(attrs.borderColor);
   const borderSize = attrs.borderSize?.trim();
   const hasBorder = borderColor !== undefined && borderColor !== "transparent";
   const isText = node.tag === "Text";
@@ -328,12 +498,52 @@ const GuiBox = memo(function GuiBox({
   const textColor = isText ? colorCodeToCss(attrs.color ?? DEFAULT_TEXT_COLOR) : undefined;
   const fontSize = isText ? Number(attrs.fontSize) : Number.NaN;
 
+  // A <Glyph> previews its key cap (lib/guiGlyph.ts). With textAlign LEFT (the
+  // default) a cap wider than the box widens it rightwards, and the engine lays the
+  // glyph's children out against the widened box (component_prompt.xml's label sits
+  // after the cap), so the box itself sizes to the cap. CENTER/RIGHT widen about the
+  // centre or leftwards instead; there the cap overflows the box and children keep
+  // the unwidened box. The engine's shift back onto the canvas edge isn't mirrored.
+  const glyphCap = isGlyph ? keyCapFor(attrs.binding ?? "") : "";
+  const glyphAlign = isGlyph ? attrs.textAlign?.trim().toUpperCase() : undefined;
+  const glyphGrowsRight = glyphCap !== "" && glyphAlign !== "CENTER" && glyphAlign !== "RIGHT";
+  const glyphColor = isGlyph ? colorCodeToCss(attrs.color) : undefined;
+  const glyphFontSize = isGlyph ? Number(attrs.fontSize) : Number.NaN;
+  const glyphCapNode =
+    glyphCap === "" ? null : (
+      <KeyCap
+        cap={glyphCap}
+        color={glyphColor}
+        fontSize={Number.isFinite(glyphFontSize) ? glyphFontSize : GLYPH_DEFAULT_FONT_SIZE}
+        style={
+          glyphGrowsRight
+            ? { height: "100%" }
+            : {
+                position: "absolute",
+                top: 0,
+                height: "100%",
+                minWidth: "100%",
+                ...(glyphAlign === "RIGHT"
+                  ? { right: 0 }
+                  : { left: "50%", transform: "translateX(-50%)" }),
+              }
+        }
+      />
+    );
+  // The prompt bar's prompts use the default text color (the loader writes
+  // color="TextDefault" on each label and the glyph defaults to it).
+  const promptTextColor = isPromptBar
+    ? (colorCodeToCss(resolveAttrs({ color: "TextDefault" }, scope, palette).attrs.color) ??
+      colorCodeToCss(DEFAULT_TEXT_COLOR))
+    : undefined;
+
   // Highlight via outline + box-shadow ONLY (drawn in-flow, no extra DOM). Avoid
   // transform/opacity/filter so the highlight never warps geometry or affects the
   // box's compositing; the box already forms its own (intended) stacking context
   // via its z-index, so the highlight doesn't change the layering model.
   const style: CSSProperties = {
     ...geometry,
+    ...(isGlyph && glyphGrowsRight ? { width: "max-content", minWidth: geometry.width } : {}),
     backgroundColor,
     // Texture sprite as the box's background image — only set once the data URL
     // has loaded (undefined otherwise, so no background layer / no broken icon).
@@ -355,9 +565,7 @@ const GuiBox = memo(function GuiBox({
     // the first line's glyphs flush to the box origin. An explicit px line height
     // reproduces that stacking while overriding the app's inherited 1.5 leading.
     lineHeight:
-      isText && Number.isFinite(fontSize)
-        ? `${fontSize + PREVIEW_TEXT_LINE_GAP}px`
-        : undefined,
+      isText && Number.isFinite(fontSize) ? `${fontSize + PREVIEW_TEXT_LINE_GAP}px` : undefined,
     textAlign: isText ? cssTextAlign(attrs.textAlign) : undefined,
     // No `overflow` key at all → defaults to `visible` → overflow paints out.
     // Nested z-order: every box applies its sibling-rank z-index (a container's
@@ -392,7 +600,15 @@ const GuiBox = memo(function GuiBox({
       style={style}
     >
       {isText ? boxText(resolved) : null}
-      {node.tag === "Component" ? (
+      {glyphCapNode}
+      {isPromptBar ? (
+        <PromptBarBacking
+          node={node}
+          attrs={attrs}
+          textColor={promptTextColor}
+          selectedNodeId={selectedNodeId}
+        />
+      ) : node.tag === "Component" ? (
         // F6b: a <Component> mounts its src child (or a placeholder) IN PLACE of
         // ordinary children. The child is mounted in a FRESH root scope built from
         // this element's pre-resolved overrides (F6a) — never the parent's scope.

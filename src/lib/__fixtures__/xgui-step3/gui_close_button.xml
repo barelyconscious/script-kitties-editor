@@ -1,0 +1,8 @@
+<View controller="gui_close_button_controller.lua">
+  <!-- A mouse affordance, off the direction graph on every screen: focusable at
+       a screen's edge, it pulls directions off grids and rows. Keys and pads
+       close with Back, which the screen's prompt bar shows
+       (component_prompt_bar.xml); a glyph drawn on the X made it noisy and
+       hard to read (Matt, 2026-12-15). -->
+  <Panel id="sprite" position="0,0,0,0" size="1,1,0,0" texture="gui_close_button.png" onMouseEntered="entered" onMouseExited="exited" onMouseClicked="clicked" focusable="false"/>
+</View>

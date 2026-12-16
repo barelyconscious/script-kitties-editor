@@ -31,11 +31,14 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Gamepad2,
+  Keyboard,
   LayoutGrid,
   Lock,
   type LucideIcon,
   MonitorPlay,
   OctagonAlert,
+  PanelBottom,
   Plug,
   Plus,
   Pointer,
@@ -133,6 +136,12 @@ function tagColorClass(tag: GuiTag): string {
       return "text-[#86e3c6]";
     case "GridLayout":
       return "text-violet-400";
+    case "Glyph":
+    case "PromptBar":
+    case "Prompt":
+      // The prompt elements share one accent (not amber, the warning color) so a
+      // bar and its prompts read as a group.
+      return "text-pink-300";
     default:
       return "text-foreground";
   }
@@ -147,6 +156,11 @@ const TAG_ICON: Record<GuiTag, LucideIcon> = {
   Text: Type,
   Component: Plug,
   GridLayout: LayoutGrid,
+  // A glyph shows a pad button or key; a prompt bar is the strip along the bottom of
+  // a screen, and each prompt names one action.
+  Glyph: Gamepad2,
+  PromptBar: PanelBottom,
+  Prompt: Keyboard,
 };
 
 export function StructureTree() {
@@ -455,9 +469,10 @@ export function StructureTree() {
     // inject a matching, empty stub into the component's controller table, keyed by
     // the handler FAMILY:
     //   • input handlers  (onMouseClicked / onMouseEntered / onMouseExited /
-    //                       onMouseMoved / onFocus / onBlur)  -> function(self, mouse)
-    //   • key handler     (onKeyPressed)                      -> function(self, input)
-    //                       — the 2nd arg is NOT yet frozen engine-side
+    //                       onMouseMoved / onFocus / onBlur)  -> function(self)
+    //   • key handler     (onKeyPressed)                      -> function(self)
+    //                       — the engine's Element::Exec passes only the element
+    //                         today; step 5's dispatch adds the event (self, e)
     // NEVER emit the aspirational (mouse, targetId, targetItemData, currentId) 4-arg
     // form — that signature ships nowhere.
   };

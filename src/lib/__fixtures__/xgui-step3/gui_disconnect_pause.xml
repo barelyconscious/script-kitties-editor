@@ -1,0 +1,8 @@
+<View>
+  <Panel id="shade" position="0,0,0,0" size="1,1,0,0" backgroundColor="0,0,0,175">
+    <Panel id="box" position=".5,.5,-330,-70" size="0,0,660,140" backgroundColor="BackgroundColorDefault" borderColor="TextHighlighted">
+      <Text id="title" position="0,0,0,28" size="1,0,0,32" text="Controller disconnected" color="TextHighlighted" fontSize="24" textAlign="CENTER"/>
+      <Text id="hint" position="0,0,0,82" size="1,0,0,24" text="Press any key, or reconnect a controller and press a button" color="TextDefault" textAlign="CENTER"/>
+    </Panel>
+  </Panel>
+</View>

@@ -1,0 +1,10 @@
+<View controller="confirm_delete_save_modal_controller.lua">
+  <Panel id="mouseCapture" position="0,0,0,0" size="1,1,0,0" modal="true" visible="{$.modalVisible}" backgroundColor="0,0,0,200" onDismiss="requestClose">
+    <Panel id="background" position=".25,.25,0,0" size=".5,.5,0,0" backgroundColor="33,33,33,255" borderColor="170,170,170,255" borderSize="1">
+      <Text id="title" position="0,0,0,22" size="1,1,0,0" color="255,255,175,255" textAlign="CENTER" fontSize="22" text="Delete this save?"/>
+      <Text id="bodyText" position="0,0,5,62" size="1,0.5,-10,0" color="175,175,175,255" text="{$.body}"/>
+      <Component id="confirmButton" src="button.xml" position="0,0,77,311" size="0,0,250,40" data="{$.confirmButtonProps}"/>
+      <Component id="denyButton" src="button.xml" position="0,0,352,311" size="0,0,250,40" data="{$.denyButtonProps}" defaultFocus="true"/>
+    </Panel>
+  </Panel>
+</View>

@@ -16,6 +16,7 @@
  */
 
 import { isWholeToken } from "../../lib/guiBinding";
+import { BINDING_NAMES } from "../../lib/guiGlyph";
 import type { GuiNode, GuiTag } from "../../lib/guiNode";
 
 // ---------------------------------------------------------------------------
@@ -158,7 +159,9 @@ export function isBoundField(value: string): boolean {
  * reads it to prefix descendants.
  */
 export function nodeHasId(tag: GuiTag): boolean {
-  return tag !== "View" && tag !== "GridLayout";
+  // A <Prompt> has no id of its own either: the loader names the panel it builds
+  // after the prompt's `action` (GUILoader::GetPromptBar).
+  return tag !== "View" && tag !== "GridLayout" && tag !== "Prompt";
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +231,11 @@ export type PropertyField = {
    * name-matching, so any future literal-only boolean opts in the same way.
    */
   literalOnly?: boolean;
+  /**
+   * Suggested values for a `text` field, offered as a dropdown that still allows
+   * free typing (binding names, `wrap` modes). Not a validation list.
+   */
+  options?: readonly string[];
 };
 
 /**
@@ -237,13 +245,21 @@ export type PropertyField = {
 export const INTERACTION_GROUP = "Interaction";
 
 /**
+ * The group key for the focus and navigation fields the game's focus manager reads
+ * (XGUI v2 step 3, `design/gui/lld_focus_navigation_prompts.md` in `worlds-cpp`).
+ */
+export const FOCUS_GROUP = "Focus & navigation";
+
+/**
  * The shared interaction-attribute schema appended to `<Panel>`, `<Text>`, and
  * `<Component>` (the hit-testable widgets). Mirrors the engine's parsed interaction
  * surface (worlds-cpp@xgui `GUILoader.cpp`/`XGUI.cpp`; ground truth
  * `gui.kittypacks.xml`):
  *
- *  - the seven input HANDLERS — literal-only controller-function names (a `{token}`
- *    in one is a lint, not a binding);
+ *  - the ten input HANDLERS — literal-only controller-function names (a `{token}`
+ *    in one is a lint, not a binding). `onFocus`/`onBlur` are navigation focus
+ *    arriving and leaving; `onCapture`/`onRelease` are click-to-capture (pick up,
+ *    drop); `onDismiss` runs when back is pressed while this modal is the visible one;
  *  - `modal` — a plain boolean hit policy. The engine reads it via `as_bool`
  *    PRE-binding, so a `{token}` here never resolves (a lint); the panel drops the
  *    token affordance for it in #504. Kept `boolean` at the schema layer.
@@ -259,10 +275,100 @@ const INTERACTION_FIELDS: readonly PropertyField[] = [
   { name: "onKeyPressed", label: "onKeyPressed", kind: "handler", group: INTERACTION_GROUP },
   { name: "onFocus", label: "onFocus", kind: "handler", group: INTERACTION_GROUP },
   { name: "onBlur", label: "onBlur", kind: "handler", group: INTERACTION_GROUP },
+  { name: "onCapture", label: "onCapture", kind: "handler", group: INTERACTION_GROUP },
+  { name: "onRelease", label: "onRelease", kind: "handler", group: INTERACTION_GROUP },
+  { name: "onDismiss", label: "onDismiss", kind: "handler", group: INTERACTION_GROUP },
   { name: "modal", label: "modal", kind: "boolean", group: INTERACTION_GROUP, literalOnly: true },
   { name: "tooltip", label: "tooltip", kind: "componentRef", group: INTERACTION_GROUP },
   { name: "tooltipData", label: "tooltipData", kind: "binding", group: INTERACTION_GROUP },
 ];
+
+/** The navigation `wrap` modes (`ReadNavAttributes` in `GUILoader.cpp`). */
+const NAV_WRAP_OPTIONS = ["horizontal", "vertical", "both"] as const;
+
+/**
+ * The navigation overrides and focus settings both plain elements and `<Component>`
+ * tags take (`ReadNavAttributes`, and the `<Component>` branch of
+ * `GUILoader::AddChildElement`). All literal except `enabled`, which binds:
+ *
+ *  - `focusable` — overrides the implicit rule (focusable when it has onMouseClicked,
+ *    a tooltip or onFocus). Read with as_bool, pre-binding. On a `<Component>` it goes
+ *    to the component's top-level elements.
+ *  - `defaultFocus` — where focus starts when the screen or a modal opens; on a
+ *    container or `<Component>` it marks every focusable element inside.
+ *  - `enabled` — bindable; a disabled element stays focusable (so its tooltip can say
+ *    why) but confirm and click do nothing.
+ *  - `navUp`/`navDown`/`navLeft`/`navRight` — the id a direction goes to from here,
+ *    resolved within the same component first, then the screen.
+ *  - `wrap` — `horizontal`/`vertical`/`both`: edge moves wrap within this container.
+ *  - `tabStrip` — this container's children are the screen's tabs (LB/RB, Q/E).
+ *  - `returnFocusTo` — the id focus goes to when a modal this element opened closes
+ *    and its list cell no longer shows the same item (a deleted row).
+ */
+const NAV_FIELDS: readonly PropertyField[] = [
+  { name: "focusable", label: "focusable", kind: "boolean", group: FOCUS_GROUP, literalOnly: true },
+  {
+    name: "defaultFocus",
+    label: "defaultFocus",
+    kind: "boolean",
+    group: FOCUS_GROUP,
+    literalOnly: true,
+  },
+  { name: "enabled", label: "enabled", kind: "boolean", group: FOCUS_GROUP },
+  { name: "navUp", label: "navUp", kind: "text", group: FOCUS_GROUP, literalOnly: true },
+  { name: "navDown", label: "navDown", kind: "text", group: FOCUS_GROUP, literalOnly: true },
+  { name: "navLeft", label: "navLeft", kind: "text", group: FOCUS_GROUP, literalOnly: true },
+  { name: "navRight", label: "navRight", kind: "text", group: FOCUS_GROUP, literalOnly: true },
+  {
+    name: "wrap",
+    label: "wrap",
+    kind: "text",
+    group: FOCUS_GROUP,
+    literalOnly: true,
+    options: NAV_WRAP_OPTIONS,
+  },
+  { name: "tabStrip", label: "tabStrip", kind: "boolean", group: FOCUS_GROUP, literalOnly: true },
+  {
+    name: "returnFocusTo",
+    label: "returnFocusTo",
+    kind: "text",
+    group: FOCUS_GROUP,
+    literalOnly: true,
+  },
+];
+
+/**
+ * The focus fields only plain elements take (`XWidget::GetElement`); a `<Component>`
+ * tag doesn't read these:
+ *
+ *  - `selected` — bindable; marks the current tab of a `tabStrip`.
+ *  - `confirmLabel` — bindable; what the prompt bar's Select prompt says while this
+ *    element (or a descendant) has focus. An empty value hides that prompt.
+ *  - `hideWithMouse` — hidden while the mouse is the device in use (the prompt bar).
+ */
+const ELEMENT_FOCUS_FIELDS: readonly PropertyField[] = [
+  ...NAV_FIELDS,
+  { name: "selected", label: "selected", kind: "boolean", group: FOCUS_GROUP },
+  { name: "confirmLabel", label: "confirmLabel", kind: "text", group: FOCUS_GROUP },
+  {
+    name: "hideWithMouse",
+    label: "hideWithMouse",
+    kind: "boolean",
+    group: FOCUS_GROUP,
+    literalOnly: true,
+  },
+];
+
+/**
+ * `<Text>`'s focus fields. Its `wrap` is also word wrap (read as a bool: anything but
+ * "false" wraps), so the one attribute carries both meanings; the field offers
+ * `false` alongside the navigation modes, which leave word wrap on.
+ */
+const TEXT_FOCUS_FIELDS: readonly PropertyField[] = ELEMENT_FOCUS_FIELDS.map((f) =>
+  f.name === "wrap"
+    ? { ...f, label: "wrap (word / nav)", options: ["false", ...NAV_WRAP_OPTIONS] }
+    : f,
+);
 
 // ---------------------------------------------------------------------------
 // Binding normalization (data / dataCollection / tooltipData)
@@ -354,6 +460,7 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
         { name: "visible", label: "Visible", kind: "boolean" },
         { name: "layer", label: "Layer", kind: "text" },
         ...INTERACTION_FIELDS,
+        ...ELEMENT_FOCUS_FIELDS,
       ];
     case "Text":
       return [
@@ -366,6 +473,65 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
         { name: "visible", label: "Visible", kind: "boolean" },
         { name: "layer", label: "Layer", kind: "text" },
         ...INTERACTION_FIELDS,
+        ...TEXT_FOCUS_FIELDS,
+      ];
+    case "Glyph":
+      // A Panel the engine fills each update from `binding` (pad art, else a key cap
+      // drawn with `color`/`fontSize`), so `texture`/`text` aren't offered: the glyph
+      // overwrites them. `size` defaults to 20x20, `fontSize` to 16 (XSmall) and
+      // `color` to TextDefault when absent. `textAlign` CENTER/RIGHT makes a wide key
+      // cap grow about its centre or leftwards.
+      return [
+        { name: "binding", label: "binding", kind: "text", options: BINDING_NAMES },
+        { name: "position", label: "position", kind: "compound" },
+        { name: "size", label: "size", kind: "compound" },
+        { name: "color", label: "Cap Color", kind: "color" },
+        { name: "fontSize", label: "Font Size", kind: "text" },
+        {
+          name: "textAlign",
+          label: "Text Align",
+          kind: "text",
+          options: ["LEFT", "CENTER", "RIGHT"],
+        },
+        { name: "backgroundColor", label: "Background Color", kind: "color" },
+        { name: "borderColor", label: "Border Color", kind: "color" },
+        { name: "borderSize", label: "Border Size", kind: "text" },
+        { name: "visible", label: "Visible", kind: "boolean" },
+        { name: "layer", label: "Layer", kind: "text" },
+        ...INTERACTION_FIELDS,
+        ...ELEMENT_FOCUS_FIELDS,
+      ];
+    case "PromptBar":
+      // A Panel whose box is where the bar may go: the game lays its prompts out
+      // right to left from the box's right edge and shrinks the backing to fit.
+      return [
+        { name: "position", label: "position", kind: "compound" },
+        { name: "size", label: "size", kind: "compound" },
+        { name: "backgroundColor", label: "Background Color", kind: "color" },
+        { name: "borderColor", label: "Border Color", kind: "color" },
+        { name: "borderSize", label: "Border Size", kind: "text" },
+        { name: "visible", label: "Visible", kind: "boolean" },
+        { name: "layer", label: "Layer", kind: "text" },
+        {
+          name: "hideWithMouse",
+          label: "hideWithMouse",
+          kind: "boolean",
+          group: FOCUS_GROUP,
+          literalOnly: true,
+        },
+      ];
+    case "Prompt":
+      // Static: the loader copies both into the panel it builds. A UI_SELECT prompt
+      // shows the focused element's confirmLabel instead of `label` when one is set.
+      return [
+        {
+          name: "action",
+          label: "action",
+          kind: "text",
+          literalOnly: true,
+          options: BINDING_NAMES,
+        },
+        { name: "label", label: "label", kind: "text", literalOnly: true },
       ];
     case "Component":
       // `src` and `id` are handled specially by the panel; the rest of the
@@ -382,6 +548,7 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
         { name: "visible", label: "visible", kind: "boolean" },
         { name: "layer", label: "layer", kind: "text" },
         ...INTERACTION_FIELDS,
+        ...NAV_FIELDS,
       ];
     case "GridLayout":
       // A non-visual control element: no id, no position/size of its OWN (the grid

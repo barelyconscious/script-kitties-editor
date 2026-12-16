@@ -123,43 +123,33 @@ describe("cellGeometryFixed", () => {
   });
 });
 
-describe("parseGridDimension", () => {
+describe("parseGridDimension (the game's as_int, strict at load)", () => {
   const count = (value: number): GridDimension => ({ kind: "count", value });
 
-  it("defaults to 1 when absent", () => {
-    expect(parseGridDimension(undefined)).toEqual(count(1));
+  it("is empty when absent: the game reads a missing rows/columns as 0", () => {
+    expect(parseGridDimension(undefined)).toEqual({ kind: "empty" });
   });
 
-  it("defaults to 1 when blank or non-numeric", () => {
-    expect(parseGridDimension("")).toEqual(count(1));
-    expect(parseGridDimension("   ")).toEqual(count(1));
-    expect(parseGridDimension("abc")).toEqual(count(1));
-    // tokens are NOT supported on rows/columns — a literal-only parse, so {n} → default.
-    expect(parseGridDimension("{n}")).toEqual(count(1));
-  });
-
-  it("parses a positive integer count", () => {
+  it("parses a positive whole count, trimmed", () => {
     expect(parseGridDimension("6")).toEqual(count(6));
     expect(parseGridDimension(" 3 ")).toEqual(count(3));
   });
 
-  it("treats an explicit 0 as empty (warn + render nothing)", () => {
+  it("treats 0 as empty", () => {
     expect(parseGridDimension("0")).toEqual({ kind: "empty" });
     expect(parseGridDimension(" 0 ")).toEqual({ kind: "empty" });
   });
 
-  it("truncates a fractional positive toward its floor", () => {
-    expect(parseGridDimension("2.9")).toEqual(count(2));
-  });
-
-  it("falls back to the default 1 for a negative count", () => {
-    expect(parseGridDimension("-3")).toEqual(count(1));
+  it("draws nothing for a value the game refuses to load", () => {
+    for (const value of ["", "   ", "abc", "{n}", "2.9", "-3"]) {
+      expect(parseGridDimension(value)).toEqual({ kind: "empty" });
+    }
   });
 });
 
 describe("parseGutter", () => {
-  it("defaults both fields to 0 when absent", () => {
-    expect(parseGutter(undefined)).toEqual({ x: 0, y: 0 });
+  it("defaults to the game's 5,5 when absent", () => {
+    expect(parseGutter(undefined)).toEqual({ x: 5, y: 5 });
   });
 
   it("parses an x,y pixel pair", () => {
@@ -167,10 +157,9 @@ describe("parseGutter", () => {
     expect(parseGutter(" 0 , 5 ")).toEqual({ x: 0, y: 5 });
   });
 
-  it("defaults a missing/blank/garbage field to 0", () => {
-    expect(parseGutter("5")).toEqual({ x: 5, y: 0 });
-    expect(parseGutter(",7")).toEqual({ x: 0, y: 7 });
-    expect(parseGutter("abc,3")).toEqual({ x: 0, y: 3 });
-    expect(parseGutter("")).toEqual({ x: 0, y: 0 });
+  it("uses the default for a value the game refuses to load", () => {
+    for (const value of ["5", ",7", "abc,3", "", "1.5,2"]) {
+      expect(parseGutter(value)).toEqual({ x: 5, y: 5 });
+    }
   });
 });

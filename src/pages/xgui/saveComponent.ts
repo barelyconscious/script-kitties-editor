@@ -16,6 +16,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { serializeGui } from "../../lib/guiNode";
+import { type ValidateOptions, validateGui } from "../../lib/guiValidate";
 import type { OpenComponent } from "./editorState";
 
 /**
@@ -112,6 +113,27 @@ export function buildSaveArgs(open: OpenComponent): SaveComponentArgs {
 }
 
 /**
+ * Why a component can't be saved: the game's load problems in its tree
+ * (`lib/guiValidate.ts`), listed one per line, or `null` when there are none. The
+ * game fails a screen's load on any invalid value, so the editor refuses to write
+ * such a file rather than leave one the game won't open.
+ */
+export function saveRefusal(open: OpenComponent, opts: ValidateOptions): string | null {
+  const issues = validateGui(open.root, opts);
+  if (issues.length === 0) return null;
+  const shown = issues.slice(0, MAX_LISTED_ISSUES).map((i) => i.message);
+  const more = issues.length - shown.length;
+  return [
+    `Not saved: the game would refuse to load ${open.name} (${issues.length} problem${issues.length === 1 ? "" : "s"}).`,
+    ...shown,
+    ...(more > 0 ? [`…and ${more} more (marked in the structure tree).`] : []),
+  ].join("\n");
+}
+
+/** How many problems a refused save lists before "…and N more". */
+const MAX_LISTED_ISSUES = 8;
+
+/**
  * Persist an open component (XML + controller together) via `save_component`.
  *
  * Resolves on a successful two-file save — the caller then dispatches `markSaved`.
@@ -119,8 +141,18 @@ export function buildSaveArgs(open: OpenComponent): SaveComponentArgs {
  * the component dirty and shows the error; nothing here clears dirty. The backend
  * registers an unregistered component / creates a brand-new controller on save
  * (B6), so this works for existing-but-unregistered files and Add-script drafts.
+ *
+ * Also REJECTS, writing nothing, when the tree has a problem the game's loader
+ * refuses ({@link saveRefusal}). `opts` carries the palette's names (without them a
+ * colour name refuses the save as unchecked) and the file lookups (without them
+ * `src`, `tooltip` and `texture` aren't checked); the app passes both, settled.
  */
-export async function saveOpenComponent(open: OpenComponent): Promise<void> {
+export async function saveOpenComponent(
+  open: OpenComponent,
+  opts: ValidateOptions = { paletteNames: null },
+): Promise<void> {
+  const refusal = saveRefusal(open, opts);
+  if (refusal !== null) throw new Error(refusal);
   const { name, xml, controller } = buildSaveArgs(open);
   // Record BEFORE the write: the watcher can deliver our own `gui-changed` echo
   // before this invoke resolves, so the suppression record must already be in

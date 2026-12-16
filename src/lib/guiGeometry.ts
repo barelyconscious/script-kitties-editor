@@ -22,6 +22,8 @@
  * @see design/xgui_ta.md — "Mapping the rel/abs (UDim2-style) model to the DOM"
  */
 
+import { gameTrim, parseDoubles, parseInts } from "./guiDim";
+
 /** Default `position` when the attribute is absent — top-left, no offset. */
 export const DEFAULT_POSITION = "0,0,0,0";
 
@@ -72,40 +74,55 @@ export type UDim2 = {
 };
 
 /**
- * Parse one field of a `relX,relY,absX,absY` string into a finite number.
+ * Parse one field of a `relX,relY,absX,absY` string the way the game does
+ * (`lib/guiDim.ts`: trimmed, whole pixels for `abs`, finite and within the
+ * game's limits), or `0` when the game wouldn't accept it.
  *
- * Returns `0` for anything that is not a finite number — empty, whitespace, a
- * `{token}` binding, or garbage. This is the F2 "literal only, tokens fall back"
- * rule: geometry degrades gracefully rather than throwing, because the raw
- * authored text is surfaced to the user by other means (F3 resolves it).
+ * The game refuses to load a file with such a field, and the editor's validator
+ * flags it so the file can't be saved; the preview still draws something, so a
+ * bad field (or an unresolved `{token}`) lays out as `0` rather than breaking the
+ * whole preview. Before step 2a this used `Number()`, which read `0x10`, `1e3`
+ * pixels and `12.5` pixels that the game doesn't.
  */
-function parseField(raw: string | undefined): number {
+function parseField(raw: string | undefined, int: boolean): number {
   if (raw === undefined) return 0;
-  const trimmed = raw.trim();
-  if (trimmed === "") return 0;
-  const n = Number(trimmed);
-  return Number.isFinite(n) ? n : 0;
+  const parsed = int ? parseInts(raw, 1) : parseDoubles(raw, 1);
+  return parsed.ok ? parsed.value[0] : 0;
+}
+
+/** A {@link UDim2} plus which pixel slots say `auto` (size to content). */
+export type LayoutDim = UDim2 & { autoX: boolean; autoY: boolean };
+
+/**
+ * Parse a `relX,relY,absX,absY` string field by field, as {@link parseField}
+ * reads each, noting `auto` in a pixel slot (only meaningful for a size; the
+ * validator refuses it elsewhere). Missing fields read as `0`.
+ */
+export function parseLayoutDim(value: string | undefined): LayoutDim {
+  const parts = (value ?? "").split(",");
+  const isAuto = (raw: string | undefined) => raw !== undefined && gameTrim(raw) === "auto";
+  return {
+    relX: parseField(parts[0], false),
+    relY: parseField(parts[1], false),
+    absX: parseField(parts[2], true),
+    absY: parseField(parts[3], true),
+    autoX: isAuto(parts[2]),
+    autoY: isAuto(parts[3]),
+  };
 }
 
 /**
- * Parse a `relX,relY,absX,absY` string into a {@link UDim2}.
- *
- * Robust to the literal-only F2 contract: missing fields and non-numeric
- * (token) fields become `0`. Extra fields beyond the first four are ignored;
- * fewer than four fields leaves the rest at `0`. Never throws — a malformed
- * value lays out at the origin rather than breaking the whole preview.
+ * Parse a `relX,relY,absX,absY` string into a {@link UDim2}, each field as the
+ * game reads it, with a field the game wouldn't accept (or a `{token}`) as `0`.
+ * Never throws — a malformed value lays out at the origin rather than breaking
+ * the whole preview.
  *
  * @param value the raw attribute string, or `undefined` if the attribute is
  *   absent (caller supplies the appropriate default first).
  */
 export function parseUDim2(value: string | undefined): UDim2 {
-  const parts = (value ?? "").split(",");
-  return {
-    relX: parseField(parts[0]),
-    relY: parseField(parts[1]),
-    absX: parseField(parts[2]),
-    absY: parseField(parts[3]),
-  };
+  const { relX, relY, absX, absY } = parseLayoutDim(value);
+  return { relX, relY, absX, absY };
 }
 
 /**
@@ -140,8 +157,9 @@ export type BoxGeometry = {
  *
  * The returned box is `position: absolute`; the caller renders it inside a
  * `position: relative` parent so the percentages resolve against the parent's
- * content box ("scale is a fraction of the parent"). This is the only geometry
- * any preview box needs — there is no separate flow/auto path.
+ * content box ("scale is a fraction of the parent"). The preview itself now goes
+ * through `layoutBox` (`guiLayoutCss.ts`), which adds the step 2a placement
+ * attributes, Stacks and `auto` on top of this same rel + px mapping.
  */
 export function computeBoxGeometry(
   positionAttr: string | undefined,
@@ -215,9 +233,52 @@ export function applyDragDelta(positionAttr: string | undefined, dx: number, dy:
   // the result to a whole pixel — the 468 scale divisor makes the logical delta
   // fractional, and a pixel offset must stay integral (and read as an integer in the
   // Properties panel as the box moves).
-  const absX = Math.round(parseField(parts[2]) + dx);
-  const absY = Math.round(parseField(parts[3]) + dy);
+  const absX = Math.round(parseField(parts[2], true) + dx);
+  const absY = Math.round(parseField(parts[3], true) + dy);
   return `${relX},${relY},${absX},${absY}`;
+}
+
+/**
+ * The attributes a drag writes, given the dragged element's attributes as they were
+ * when the drag started (`base`) and the cumulative stage-pixel delta, or `null`
+ * when a drag doesn't move this element.
+ *
+ *  - Inside a `<Stack>` (`inStack`): `null`. The Stack places its children, so a
+ *    position written there would only become a gap or an across shift.
+ *  - With `margin`: the margins shift (left and top by the delta, right and bottom
+ *    against it), keeping the size. Writing a `position` beside `margin` is a load
+ *    error (`ParsePlacement`).
+ *  - With `anchor`: `position` becomes `0,0,x,y`, the pixel offset from the anchor
+ *    point (LLD §4: "the editor writes a dragged element back as anchor plus pixel
+ *    offset"). The game ignores an anchored position's relative part (and logs it),
+ *    so it's dropped rather than kept.
+ *  - Otherwise {@link applyDragDelta}: the offset half moves, the relative half stays.
+ *
+ * A margin that doesn't parse as the game reads it is left alone (`null`): there's no
+ * offset to add to, and the validator already flags it.
+ */
+export function dragAttrs(
+  base: Readonly<Record<string, string>>,
+  dx: number,
+  dy: number,
+  inStack: boolean,
+): Record<string, string> | null {
+  if (inStack) return null;
+  if (base.margin !== undefined) {
+    const parsed = parseInts(base.margin, 4);
+    if (!parsed.ok) return null;
+    const [l, t, r, b] = parsed.value;
+    const x = Math.round(dx);
+    const y = Math.round(dy);
+    return { margin: `${l + x},${t + y},${r - x},${b - y}` };
+  }
+  if (base.anchor !== undefined) {
+    const parts = (base.position ?? DEFAULT_POSITION).split(",");
+    const absX = Math.round(parseField(parts[2], true) + dx);
+    const absY = Math.round(parseField(parts[3], true) + dy);
+    return { position: `0,0,${absX},${absY}` };
+  }
+  return { position: applyDragDelta(base.position, dx, dy) };
 }
 
 /**

@@ -16,6 +16,7 @@
  */
 
 import { isWholeToken } from "../../lib/guiBinding";
+import { ANCHOR_NAMES } from "../../lib/guiDim";
 import { BINDING_NAMES } from "../../lib/guiGlyph";
 import type { GuiNode, GuiTag } from "../../lib/guiNode";
 
@@ -207,7 +208,20 @@ export type FieldKind =
    * The stored value is the canonical `.xml`-suffixed ref the engine resolves on
    * (`tooltip="gui.kittypacks-tooltip.xml"`), exactly what the picker emits (#504).
    */
-  | "componentRef";
+  | "componentRef"
+  /**
+   * One of a fixed set of values ({@link PropertyField.options}), as a dropdown. The
+   * game fails a screen's load on any other value, so a dropdown rather than free text.
+   * A "default" choice removes the attribute unless {@link PropertyField.required}.
+   */
+  | "enum"
+  /** A whole number (a `{token}` too unless `literalOnly`). */
+  | "int"
+  /**
+   * Comma-separated numbers (`minSize`, `padding`, `pivot`, `gutter`), one input per
+   * {@link PropertyField.parts} label. Whole numbers unless `decimal`.
+   */
+  | "list";
 
 /** One field in the per-tag schema. */
 export type PropertyField = {
@@ -232,10 +246,17 @@ export type PropertyField = {
    */
   literalOnly?: boolean;
   /**
-   * Suggested values for a `text` field, offered as a dropdown that still allows
-   * free typing (binding names, `wrap` modes). Not a validation list.
+   * The values an `enum` field offers (in order), or suggestions a `text` field offers
+   * through a dropdown that still allows free typing (a glyph's binding, which may be a
+   * `{token}`).
    */
   options?: readonly string[];
+  /** An `enum` field with no "default" choice: the attribute is always written. */
+  required?: boolean;
+  /** A `list` field's part labels, one per comma-separated value. */
+  parts?: readonly string[];
+  /** A `list` field of decimals rather than whole numbers (`pivot`). */
+  decimal?: boolean;
 };
 
 /**
@@ -322,7 +343,7 @@ const NAV_FIELDS: readonly PropertyField[] = [
   {
     name: "wrap",
     label: "wrap",
-    kind: "text",
+    kind: "enum",
     group: FOCUS_GROUP,
     literalOnly: true,
     options: NAV_WRAP_OPTIONS,
@@ -360,15 +381,110 @@ const ELEMENT_FOCUS_FIELDS: readonly PropertyField[] = [
 ];
 
 /**
- * `<Text>`'s focus fields. Its `wrap` is also word wrap (read as a bool: anything but
- * "false" wraps), so the one attribute carries both meanings; the field offers
- * `false` alongside the navigation modes, which leave word wrap on.
+ * `<Text>`'s focus fields. Its `wrap` is also word wrap (`true`/`false`), so the one
+ * attribute carries both meanings; the field offers those alongside the navigation
+ * modes, which leave word wrap on. (`overflow` replaces word wrap, and the game refuses
+ * `true`/`false` beside it.)
  */
 const TEXT_FOCUS_FIELDS: readonly PropertyField[] = ELEMENT_FOCUS_FIELDS.map((f) =>
   f.name === "wrap"
-    ? { ...f, label: "wrap (word / nav)", options: ["false", ...NAV_WRAP_OPTIONS] }
+    ? { ...f, label: "wrap (word / nav)", options: ["true", "false", ...NAV_WRAP_OPTIONS] }
     : f,
 );
+
+/** The group key for the step 2a placement attributes. */
+export const LAYOUT_GROUP = "Layout";
+
+/**
+ * The placement attributes (`ParsePlacement`, `lld_viewport_layout.md` §4): static
+ * only, so all literal. `margin` replaces `size`, `position`, `anchor` and `pivot`.
+ */
+const PLACEMENT_FIELDS: readonly PropertyField[] = [
+  {
+    name: "anchor",
+    label: "anchor",
+    kind: "enum",
+    group: LAYOUT_GROUP,
+    literalOnly: true,
+    options: ANCHOR_NAMES,
+  },
+  {
+    name: "pivot",
+    label: "pivot",
+    kind: "list",
+    group: LAYOUT_GROUP,
+    literalOnly: true,
+    parts: ["x", "y"],
+    decimal: true,
+  },
+  {
+    name: "margin",
+    label: "margin",
+    kind: "list",
+    group: LAYOUT_GROUP,
+    literalOnly: true,
+    parts: ["left", "top", "right", "bottom"],
+  },
+  {
+    name: "minSize",
+    label: "minSize",
+    kind: "list",
+    group: LAYOUT_GROUP,
+    literalOnly: true,
+    parts: ["w", "h"],
+  },
+  {
+    name: "maxSize",
+    label: "maxSize",
+    kind: "list",
+    group: LAYOUT_GROUP,
+    literalOnly: true,
+    parts: ["w", "h"],
+  },
+  {
+    name: "padding",
+    label: "padding",
+    kind: "list",
+    group: LAYOUT_GROUP,
+    literalOnly: true,
+    parts: ["left", "top", "right", "bottom"],
+  },
+];
+
+/** The text alignments (`CheckElementAttributes`). */
+const TEXT_ALIGN_OPTIONS = ["LEFT", "CENTER", "RIGHT"] as const;
+
+/** The shared look fields of the Panel-built elements. */
+const BOX_LOOK_FIELDS: readonly PropertyField[] = [
+  { name: "backgroundColor", label: "Background Color", kind: "color" },
+  { name: "borderColor", label: "Border Color", kind: "color" },
+  { name: "borderSize", label: "Border Size", kind: "int" },
+  { name: "visible", label: "Visible", kind: "boolean" },
+  { name: "layer", label: "Layer", kind: "int", literalOnly: true },
+];
+
+/**
+ * A `<Stack>`'s own attributes (`CheckStackAttributes`): static only. Its `wrap`
+ * flows children onto new lines, so it takes `true`/`false` and no navigation modes.
+ */
+const STACK_FIELDS: readonly PropertyField[] = [
+  {
+    name: "direction",
+    label: "direction",
+    kind: "enum",
+    literalOnly: true,
+    options: ["vertical", "horizontal"],
+  },
+  { name: "spacing", label: "spacing", kind: "int", literalOnly: true },
+  {
+    name: "align",
+    label: "align",
+    kind: "enum",
+    literalOnly: true,
+    options: ["start", "center", "end", "stretch"],
+  },
+  { name: "wrap", label: "wrap", kind: "enum", literalOnly: true, options: ["true", "false"] },
+];
 
 // ---------------------------------------------------------------------------
 // Binding normalization (data / dataCollection / tooltipData)
@@ -423,10 +539,27 @@ export function normalizeBinding(input: string): string {
  * also omits the default geometry when inserting under a grid, so a grid child
  * carries no `position`/`size` attr to begin with.)
  */
-export function fieldsForTag(tag: GuiTag, parentTag?: GuiTag): PropertyField[] {
+export function fieldsForTag(
+  tag: GuiTag,
+  parentTag?: GuiTag,
+  parentAttrs?: Readonly<Record<string, string>>,
+): PropertyField[] {
   const fields = fieldsForTagInner(tag);
   if (parentTag === "GridLayout") {
-    return fields.filter((f) => f.name !== "position" && f.name !== "size");
+    // The grid places and sizes its cells; the game refuses placement on a template.
+    const owned = new Set(["position", "size", "margin", "anchor", "pivot"]);
+    return fields.filter((f) => !owned.has(f.name));
+  }
+  if (parentTag === "Stack") {
+    // A Stack places its children: no margin or pivot, and an anchor only names a
+    // point across the Stack (`CheckStackChild`).
+    const across =
+      parentAttrs?.direction === "horizontal"
+        ? ["top", "center", "bottom"]
+        : ["left", "center", "right"];
+    return fields
+      .filter((f) => f.name !== "margin" && f.name !== "pivot")
+      .map((f) => (f.name === "anchor" ? { ...f, options: across } : f));
   }
   return fields;
 }
@@ -454,24 +587,44 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
         { name: "position", label: "position", kind: "compound" },
         { name: "size", label: "size", kind: "compound" },
         { name: "texture", label: "texture", kind: "sprite" },
-        { name: "backgroundColor", label: "Background Color", kind: "color" },
-        { name: "borderColor", label: "Border Color", kind: "color" },
-        { name: "borderSize", label: "Border Size", kind: "text" },
-        { name: "visible", label: "Visible", kind: "boolean" },
-        { name: "layer", label: "Layer", kind: "text" },
+        ...BOX_LOOK_FIELDS,
+        ...PLACEMENT_FIELDS,
         ...INTERACTION_FIELDS,
         ...ELEMENT_FOCUS_FIELDS,
       ];
+    case "Stack":
+      // A Panel that places its children one after another (LLD §4, LAY-4). No text
+      // and no navigation `wrap` (its `wrap` flows children); see STACK_FIELDS.
+      return [
+        { name: "position", label: "position", kind: "compound" },
+        { name: "size", label: "size", kind: "compound" },
+        ...STACK_FIELDS,
+        { name: "texture", label: "texture", kind: "sprite" },
+        ...BOX_LOOK_FIELDS,
+        ...PLACEMENT_FIELDS,
+        ...INTERACTION_FIELDS,
+        ...ELEMENT_FOCUS_FIELDS.filter((f) => f.name !== "wrap"),
+      ];
     case "Text":
+      // `overflow` says what text that doesn't fit does (LAY-6): wrap, grow (needs
+      // `auto` in the size's height) or one line with an ellipsis.
       return [
         { name: "position", label: "position", kind: "compound" },
         { name: "size", label: "size", kind: "compound" },
         { name: "text", label: "text", kind: "text" },
         { name: "color", label: "Text Color", kind: "color" },
-        { name: "textAlign", label: "Text Align", kind: "text" },
-        { name: "fontSize", label: "Font Size", kind: "text" },
+        { name: "textAlign", label: "Text Align", kind: "enum", options: TEXT_ALIGN_OPTIONS },
+        { name: "fontSize", label: "Font Size", kind: "int" },
+        {
+          name: "overflow",
+          label: "overflow",
+          kind: "enum",
+          literalOnly: true,
+          options: ["wrap", "grow", "ellipsis"],
+        },
         { name: "visible", label: "Visible", kind: "boolean" },
-        { name: "layer", label: "Layer", kind: "text" },
+        { name: "layer", label: "Layer", kind: "int", literalOnly: true },
+        ...PLACEMENT_FIELDS,
         ...INTERACTION_FIELDS,
         ...TEXT_FOCUS_FIELDS,
       ];
@@ -481,37 +634,29 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
       // overwrites them. `size` defaults to 20x20, `fontSize` to 16 (XSmall) and
       // `color` to TextDefault when absent. `textAlign` CENTER/RIGHT makes a wide key
       // cap grow about its centre or leftwards.
+      // A bound binding names the glyph at runtime, so it stays free text; a literal
+      // one is checked against the game's names (the validator flags anything else).
       return [
         { name: "binding", label: "binding", kind: "text", options: BINDING_NAMES },
         { name: "position", label: "position", kind: "compound" },
         { name: "size", label: "size", kind: "compound" },
         { name: "color", label: "Cap Color", kind: "color" },
-        { name: "fontSize", label: "Font Size", kind: "text" },
-        {
-          name: "textAlign",
-          label: "Text Align",
-          kind: "text",
-          options: ["LEFT", "CENTER", "RIGHT"],
-        },
-        { name: "backgroundColor", label: "Background Color", kind: "color" },
-        { name: "borderColor", label: "Border Color", kind: "color" },
-        { name: "borderSize", label: "Border Size", kind: "text" },
-        { name: "visible", label: "Visible", kind: "boolean" },
-        { name: "layer", label: "Layer", kind: "text" },
+        { name: "fontSize", label: "Font Size", kind: "int" },
+        { name: "textAlign", label: "Text Align", kind: "enum", options: TEXT_ALIGN_OPTIONS },
+        ...BOX_LOOK_FIELDS,
+        ...PLACEMENT_FIELDS,
         ...INTERACTION_FIELDS,
         ...ELEMENT_FOCUS_FIELDS,
       ];
     case "PromptBar":
       // A Panel whose box is where the bar may go: the game lays its prompts out
-      // right to left from the box's right edge and shrinks the backing to fit.
+      // right to left from the box's right edge and shrinks the backing to fit. It
+      // spaces its prompts itself, so no padding.
       return [
         { name: "position", label: "position", kind: "compound" },
         { name: "size", label: "size", kind: "compound" },
-        { name: "backgroundColor", label: "Background Color", kind: "color" },
-        { name: "borderColor", label: "Border Color", kind: "color" },
-        { name: "borderSize", label: "Border Size", kind: "text" },
-        { name: "visible", label: "Visible", kind: "boolean" },
-        { name: "layer", label: "Layer", kind: "text" },
+        ...BOX_LOOK_FIELDS,
+        ...PLACEMENT_FIELDS.filter((f) => f.name !== "padding"),
         {
           name: "hideWithMouse",
           label: "hideWithMouse",
@@ -523,12 +668,15 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
     case "Prompt":
       // Static: the loader copies both into the panel it builds. A UI_SELECT prompt
       // shows the focused element's confirmLabel instead of `label` when one is set.
+      // `action` is required (a Prompt without one fails the load), so its dropdown
+      // has no "default" choice that would remove it.
       return [
         {
           name: "action",
           label: "action",
-          kind: "text",
+          kind: "enum",
           literalOnly: true,
+          required: true,
           options: BINDING_NAMES,
         },
         { name: "label", label: "label", kind: "text", literalOnly: true },
@@ -541,12 +689,15 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
       // is exposed (like Panel/Text) so a Component's z-order among its siblings is
       // editable — a Component renders as a leaf in the parent tree, so the global
       // F5b z-order already applies its layer (task 486).
+      // Its position and size are static (`AddChildElement` reads them with ReadDim),
+      // unlike a Panel's, so they're literal only.
       return [
         { name: "data", label: "data", kind: "binding" },
-        { name: "position", label: "position", kind: "compound" },
-        { name: "size", label: "size", kind: "compound" },
+        { name: "position", label: "position", kind: "compound", literalOnly: true },
+        { name: "size", label: "size", kind: "compound", literalOnly: true },
         { name: "visible", label: "visible", kind: "boolean" },
-        { name: "layer", label: "layer", kind: "text" },
+        { name: "layer", label: "layer", kind: "int", literalOnly: true },
+        ...PLACEMENT_FIELDS,
         ...INTERACTION_FIELDS,
         ...NAV_FIELDS,
       ];
@@ -568,9 +719,10 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
       // is LITERAL-ONLY").
       return [
         { name: "dataCollection", label: "dataCollection", kind: "binding" },
-        { name: "rows", label: "rows", kind: "text", literalOnly: true },
-        { name: "columns", label: "columns", kind: "text", literalOnly: true },
-        { name: "gutter", label: "gutter", kind: "text", literalOnly: true },
+        { name: "rows", label: "rows", kind: "int", literalOnly: true },
+        { name: "columns", label: "columns", kind: "int", literalOnly: true },
+        // Absent, the game's gutter is 5,5 (`CheckGutter`).
+        { name: "gutter", label: "gutter", kind: "list", literalOnly: true, parts: ["x", "y"] },
         { name: "cellSize", label: "cellSize", kind: "compound", literalOnly: true },
       ];
     default: {
@@ -669,6 +821,24 @@ export function withAttr(
     delete next[name];
   } else {
     next[name] = value;
+  }
+  return next;
+}
+
+/**
+ * {@link withAttr} for a Properties-panel edit. Setting `margin` also removes `size`,
+ * `position`, `anchor` and `pivot`: margin sets the size and position itself, and
+ * the game refuses a file that has both (`ParsePlacement`), so choosing margins
+ * replaces the placement rather than leaving a file that can't be saved.
+ */
+export function withEditedAttr(
+  attrs: Readonly<Record<string, string>>,
+  name: string,
+  value: string,
+): Record<string, string> {
+  const next = withAttr(attrs, name, value);
+  if (name === "margin" && value !== "") {
+    for (const replaced of ["size", "position", "anchor", "pivot"]) delete next[replaced];
   }
   return next;
 }

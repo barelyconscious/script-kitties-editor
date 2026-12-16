@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { colorCodeToCss } from "../../lib/guiBinding";
 import type { GuiNode, GuiTag } from "../../lib/guiNode";
 import { usePalette } from "../../lib/guiPalette";
+import type { ValidationIssue } from "../../lib/guiValidate";
 import { ComponentPicker } from "./ComponentPicker";
 import { exportedFunctionNames } from "./controllerScript";
 import { useEditorStore } from "./editorState";
@@ -62,14 +63,25 @@ import {
   type PropertyField,
   parseCompound,
   srcBasename,
-  withAttr,
+  withEditedAttr,
 } from "./guiProperties";
+import { useGuardedDispatch } from "./guardedEdit";
 import { makeChildNode, nodePath } from "./guiTreeEdit";
+
+/**
+ * Writes one attribute, unless the result would be a value the game refuses to load.
+ * Returns null when written, else the game's message for the first problem the edit
+ * would introduce (the field shows it and keeps the old value).
+ */
+type SetAttr = (name: string, value: string) => string | null;
 
 export function PropertiesPanel() {
   const { state, dispatch } = useEditorStore();
   const open = state.open;
   const selectedId = state.selectedNodeId;
+  // The game's load checks over the whole file (lib/guiValidate.ts): shown per field,
+  // and every edit goes through `tryDispatch`, which refuses one that adds a problem.
+  const { issues, tryDispatch } = useGuardedDispatch();
 
   if (!open) return null;
 
@@ -93,21 +105,28 @@ export function PropertiesPanel() {
   // The `coalesceKey` (per node + attr) folds a continuous typing burst in ONE
   // field into a single undo step (task 470); the field's blur commits a boundary
   // (see `onBlur` below) so leaving it opens a fresh step.
-  const setAttr = (name: string, value: string) => {
-    if (locked) return; // read-only while locked (defense; controls are disabled too)
-    dispatch({
+  //
+  // An edit that would introduce a load problem anywhere in the file (this
+  // attribute, a rule between attributes, or a parent's or child's rule) isn't
+  // written: the game fails a screen's load on any invalid value, so the editor
+  // refuses it at entry and the field shows why.
+  const setAttr: SetAttr = (name, value) => {
+    if (locked) return null; // read-only while locked (defense; controls are disabled too)
+    return tryDispatch({
       type: "setNodeAttrs",
       nodeId: node.nodeId,
-      attrs: withAttr(node.attrs, name, value),
+      attrs: withEditedAttr(node.attrs, name, value),
       coalesceKey: `attr:${node.nodeId}:${name}`,
     });
   };
+  const nodeIssues = issues.filter((i) => i.nodeId === node.nodeId);
   // Replace the whole attrs map (used by freeform rename/remove, which can't be
   // expressed as a single set-or-clear). Keyed per node (the specific attr can
-  // change across a rename) so a rename burst still coalesces sensibly.
-  const setAttrs = (attrs: Record<string, string>) => {
-    if (locked) return; // read-only while locked (defense; controls are disabled too)
-    dispatch({
+  // change across a rename) so a rename burst still coalesces sensibly. Refused,
+  // like setAttr, when it would add a load problem.
+  const setAttrs = (attrs: Record<string, string>): string | null => {
+    if (locked) return null; // read-only while locked (defense; controls are disabled too)
+    return tryDispatch({
       type: "setNodeAttrs",
       nodeId: node.nodeId,
       attrs,
@@ -119,10 +138,15 @@ export function PropertiesPanel() {
   // Tags with no id (GridLayout, the root View) hide BOTH the computed read-only id
   // and the editable local id; every other tag shows them.
   const hasId = nodeHasId(node.tag);
-  // The parent tag (the node just above the selected one in the path) decides
-  // whether the selected node OWNS its geometry: a child of a <GridLayout> does
-  // not — the grid lays it out — so fieldsForTag drops its position/size rows.
-  const parentTag = path.length >= 2 ? path[path.length - 2].tag : undefined;
+  // The parent decides what the selected node places itself with: a child of a
+  // <GridLayout> doesn't (the grid lays it out), and a <Stack>'s child only anchors
+  // across the Stack, so fieldsForTag drops or narrows those rows.
+  const parent = path.length >= 2 ? path[path.length - 2] : undefined;
+  const parentTag = parent?.tag;
+  const shownFields = new Set(fieldsForTag(node.tag, parentTag, parent?.attrs).map((f) => f.name));
+  // Problems not shown under a field: the element's own, and those on attributes
+  // with no field here (an override row, or one the parent doesn't allow).
+  const elementIssues = nodeIssues.filter((i) => i.attr === null || !shownFields.has(i.attr));
 
   return (
     <div className="flex min-h-0 flex-col border-t">
@@ -216,11 +240,27 @@ export function PropertiesPanel() {
             so the panel is a starting point rather than a near-empty surface. */}
           {node.tag === "View" && <ViewChildAdder viewNodeId={node.nodeId} />}
 
+          {/* Load problems the fields below don't show: the file can't be saved
+            until they're fixed (see useComponentSave). */}
+          {elementIssues.length > 0 && (
+            <ul className="mb-2 space-y-1 rounded-md border border-red-500/50 bg-red-500/10 px-2 py-1.5 text-[11px] text-red-300">
+              {elementIssues.map((i) => (
+                <li key={`${i.attr ?? ""}:${i.problem}`}>{i.message}</li>
+              ))}
+            </ul>
+          )}
+
           {/* Well-known fields for the tag (position/size suppressed for a grid
             child — the parent GridLayout owns its geometry). Ungrouped fields
             render inline; fields tagged with a `group` collapse under a section
             header below (schema-driven — grouped generically by the group key). */}
-          <SchemaFields node={node} parentTag={parentTag} onSet={setAttr} />
+          <SchemaFields
+            node={node}
+            parentTag={parentTag}
+            parentAttrs={parent?.attrs}
+            issues={nodeIssues}
+            onSet={setAttr}
+          />
 
           {/* Freeform override rows (Component overrides + any unrecognized attr).
             Keyed by nodeId so switching the selected element re-derives fresh
@@ -283,33 +323,42 @@ function IdField({
 
 /**
  * The root `<View>` has no editable properties, so its Properties slice instead
- * offers the add-child actions — Add Panel / Add Text / Add Component — mirroring
+ * offers the add-child actions — Add Panel / Add Text / Add Stack / Add Component — mirroring
  * the structure tree's add menu. Each dispatches the SAME `addChildNode` action
  * the tree uses (which appends under the View and selects the new node, so the
  * panel immediately swings to editing what you just added). Component opens the
  * shared {@link ComponentPicker} to choose a `src` basename first.
  */
 function ViewChildAdder({ viewNodeId }: { viewNodeId: string }) {
-  const { state, dispatch } = useEditorStore();
+  const { state } = useEditorStore();
+  const { tryDispatch } = useGuardedDispatch();
   const [pickerOpen, setPickerOpen] = useState(false);
+  // Why the last add was refused (it would add a load problem).
+  const [problem, setProblem] = useState<string | null>(null);
 
-  const addChild = (tag: "Panel" | "Text") =>
-    dispatch({ type: "addChildNode", parentNodeId: viewNodeId, child: makeChildNode(tag) });
+  const addChild = (tag: "Panel" | "Text" | "Stack") =>
+    setProblem(
+      tryDispatch({ type: "addChildNode", parentNodeId: viewNodeId, child: makeChildNode(tag) }),
+    );
 
   const addComponent = (basename: string) => {
-    dispatch({
-      type: "addChildNode",
-      parentNodeId: viewNodeId,
-      child: makeChildNode("Component", basename),
-    });
+    setProblem(
+      tryDispatch({
+        type: "addChildNode",
+        parentNodeId: viewNodeId,
+        child: makeChildNode("Component", basename),
+      }),
+    );
     setPickerOpen(false);
   };
 
   return (
     <div className="space-y-2">
+      {problem !== null && <p className="text-[10px] text-red-400">Not added: {problem}</p>}
       <div className="flex flex-col gap-1.5">
         <AddChildButton onClick={() => addChild("Panel")}>Add Panel</AddChildButton>
         <AddChildButton onClick={() => addChild("Text")}>Add Text</AddChildButton>
+        <AddChildButton onClick={() => addChild("Stack")}>Add Stack</AddChildButton>
         <AddChildButton onClick={() => setPickerOpen(true)}>Add Component…</AddChildButton>
       </div>
       <ComponentPicker
@@ -392,28 +441,47 @@ function CopyIdButton({ value }: { value: string }) {
  * commits — which would otherwise spawn a throwaway data-model object per keystroke.
  * An external change to the committed value (undo/redo, node switch) re-syncs the draft.
  */
-function BindingField({ value, onCommit }: { value: string; onCommit: (next: string) => void }) {
+function BindingField({
+  value,
+  onCommit,
+}: {
+  value: string;
+  onCommit: (next: string) => string | null;
+}) {
   const [draft, setDraft] = useState(value);
+  // Why the last commit wasn't written (not a data reference the game reads).
+  const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
     const next = normalizeBinding(draft);
-    if (next !== value) onCommit(next);
+    if (next !== value) {
+      const refused = onCommit(next);
+      setProblem(refused);
+      // A refused value isn't kept: the box shows what's stored again.
+      if (refused !== null) setDraft(value);
+    }
     // Re-sync the field to the normalized/stored form so a convenience wrap (e.g.
     // `creatures` → `{$.creatures}`) is reflected even when the stored value is
     // unchanged and the `value`-effect doesn't fire.
     else if (next !== draft) setDraft(next);
   };
   return (
-    <Input
-      value={draft}
-      onChange={(e) => setDraft(e.currentTarget.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-      }}
-      placeholder="{$.model.path}"
-      className="h-7 font-mono text-xs"
-    />
+    <div>
+      <Input
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.currentTarget.value);
+          setProblem(null);
+        }}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        placeholder="{$.model.path}"
+        className="h-7 font-mono text-xs"
+      />
+      {problem !== null && <p className="mt-0.5 text-[10px] text-red-400">{problem}</p>}
+    </div>
   );
 }
 
@@ -427,13 +495,17 @@ function BindingField({ value, onCommit }: { value: string; onCommit: (next: str
 function SchemaFields({
   node,
   parentTag,
+  parentAttrs,
+  issues,
   onSet,
 }: {
   node: GuiNode;
   parentTag: GuiTag | undefined;
-  onSet: (name: string, value: string) => void;
+  parentAttrs: Readonly<Record<string, string>> | undefined;
+  issues: readonly ValidationIssue[];
+  onSet: SetAttr;
 }) {
-  const fields = fieldsForTag(node.tag, parentTag);
+  const fields = fieldsForTag(node.tag, parentTag, parentAttrs);
   const ungrouped: PropertyField[] = [];
   const groupOrder: string[] = [];
   const grouped = new Map<string, PropertyField[]>();
@@ -454,7 +526,7 @@ function SchemaFields({
   return (
     <>
       {ungrouped.map((field) => (
-        <SchemaField key={field.name} node={node} field={field} onSet={onSet} />
+        <SchemaField key={field.name} node={node} field={field} issues={issues} onSet={onSet} />
       ))}
       {groupOrder.map((group) => (
         // Keyed by nodeId + group so switching the selected element re-derives the
@@ -465,6 +537,7 @@ function SchemaFields({
           title={group}
           fields={grouped.get(group) ?? []}
           node={node}
+          issues={issues}
           onSet={onSet}
         />
       ))}
@@ -488,15 +561,19 @@ function FieldGroup({
   title,
   fields,
   node,
+  issues,
   onSet,
 }: {
   title: string;
   fields: PropertyField[];
   node: GuiNode;
-  onSet: (name: string, value: string) => void;
+  issues: readonly ValidationIssue[];
+  onSet: SetAttr;
 }) {
   const anySet = fields.some((f) => f.name in node.attrs);
   const [open, setOpen] = useState(anySet);
+  // A problem inside a collapsed group would otherwise go unseen.
+  const anyIssue = fields.some((f) => issues.some((i) => i.attr === f.name));
 
   return (
     <div className="mt-3 border-t pt-2">
@@ -507,12 +584,21 @@ function FieldGroup({
       >
         <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
         {title}
-        {!open && anySet && <span className="ml-1 size-1.5 rounded-full bg-sky-500" />}
+        {!open && anySet && !anyIssue && (
+          <span className="ml-1 size-1.5 rounded-full bg-sky-500" />
+        )}
+        {!open && anyIssue && <span className="ml-1 size-1.5 rounded-full bg-red-500" />}
       </button>
       {open && (
         <div>
           {fields.map((field) => (
-            <SchemaField key={field.name} node={node} field={field} onSet={onSet} />
+            <SchemaField
+              key={field.name}
+              node={node}
+              field={field}
+              issues={issues}
+              onSet={onSet}
+            />
           ))}
         </div>
       )}
@@ -520,20 +606,28 @@ function FieldGroup({
   );
 }
 
-/** Render one schema field by its kind. */
+/** Render one schema field by its kind, with the load problems on its attribute. */
 function SchemaField({
   node,
   field,
+  issues,
   onSet,
 }: {
   node: GuiNode;
   field: PropertyField;
-  onSet: (name: string, value: string) => void;
+  issues: readonly ValidationIssue[];
+  onSet: SetAttr;
 }) {
   const value = node.attrs[field.name] ?? "";
+  const problems = issues.filter((i) => i.attr === field.name);
   return (
     <FieldRow label={field.label}>
       <FieldControl field={field} value={value} onSet={onSet} />
+      {problems.map((i) => (
+        <p key={i.problem} className="mt-0.5 text-[10px] text-red-400">
+          {i.problem}
+        </p>
+      ))}
     </FieldRow>
   );
 }
@@ -546,7 +640,7 @@ function FieldControl({
 }: {
   field: PropertyField;
   value: string;
-  onSet: (name: string, value: string) => void;
+  onSet: SetAttr;
 }) {
   const { name, kind } = field;
   switch (kind) {
@@ -557,11 +651,24 @@ function FieldControl({
       // character. A bare key typed as convenience is normalized to the token on commit.
       return <BindingField value={value} onCommit={(v) => onSet(name, v)} />;
     case "compound":
-      // `literalOnly` (grid `cellSize`) drops the per-field {token} affordance — grid
-      // structure is stamped at load, so a token can never bind (it is an ERROR lint).
+      // `literalOnly` (grid `cellSize`, a Component's size) drops the per-field {token}
+      // affordance: those are read once at load, so a token can never bind.
       return (
         <CompoundField name={name} value={value} onSet={onSet} literalOnly={field.literalOnly} />
       );
+    case "enum":
+      return <EnumField field={field} value={value} onSet={onSet} />;
+    case "int":
+      return (
+        <DraftInput
+          value={value}
+          onTry={(v) => onSet(name, v.trim())}
+          placeholder={field.literalOnly ? "whole number" : "whole number or {token}"}
+          className={cn("h-7 text-xs", !field.literalOnly && isBoundField(value) && boundInputClass)}
+        />
+      );
+    case "list":
+      return <ListField field={field} value={value} onSet={onSet} />;
     case "color":
       return <ColorField name={name} value={value} onSet={onSet} />;
     case "sprite":
@@ -585,9 +692,9 @@ function FieldControl({
 }
 
 /**
- * A plain text field. With {@link PropertyField.options} (binding names, `wrap`
- * modes) it suggests them through a native `<datalist>`, which still allows any typed
- * value — the options are hints, not validation.
+ * A plain text field. With {@link PropertyField.options} (a glyph's binding names) it
+ * suggests them through a native `<datalist>`, which still allows any typed value;
+ * a value the game refuses isn't written (see {@link DraftInput}).
  */
 function TextField({
   field,
@@ -596,16 +703,16 @@ function TextField({
 }: {
   field: PropertyField;
   value: string;
-  onSet: (name: string, value: string) => void;
+  onSet: SetAttr;
 }) {
   const listId = useId();
   const options = field.options;
   return (
     <>
-      <Input
+      <DraftInput
         list={options ? listId : undefined}
         value={value}
-        onChange={(e) => onSet(field.name, e.currentTarget.value)}
+        onTry={(v) => onSet(field.name, v)}
         placeholder={field.literalOnly ? "literal only" : "literal or {token}"}
         className={cn("h-7 text-xs", !field.literalOnly && isBoundField(value) && boundInputClass)}
       />
@@ -617,6 +724,180 @@ function TextField({
         </datalist>
       )}
     </>
+  );
+}
+
+/**
+ * A text input that only writes values the game accepts. While focused it shows what
+ * was typed; each keystroke tries to write it (`onTry`, which returns the problem when
+ * it refuses), and a refused value stays in the box, outlined red with the reason,
+ * without reaching the file. Leaving the field drops a refused value, so the box shows
+ * what's stored again. Mid-typing states such as `-` on the way to `-8` are refused and
+ * then accepted as typing goes on.
+ */
+function DraftInput({
+  value,
+  onTry,
+  placeholder,
+  className,
+  list,
+  ariaLabel,
+}: {
+  value: string;
+  onTry: (text: string) => string | null;
+  placeholder?: string;
+  className?: string;
+  list?: string;
+  ariaLabel?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <div>
+      <Input
+        list={list}
+        value={draft ?? value}
+        onChange={(e) => {
+          const text = e.currentTarget.value;
+          setDraft(text);
+          setProblem(onTry(text));
+        }}
+        onBlur={() => {
+          setDraft(null);
+          setProblem(null);
+        }}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        aria-invalid={problem !== null}
+        className={cn(className, problem !== null && invalidInputClass)}
+      />
+      {problem !== null && <p className="mt-0.5 text-[10px] text-red-400">{problem}</p>}
+    </div>
+  );
+}
+
+/** Shared styling for an input holding a value the game would refuse. */
+const invalidInputClass = "border-red-500/70 bg-red-500/10";
+
+/**
+ * A fixed set of values as a dropdown (anchor, overflow, textAlign, a Stack's
+ * direction/align/wrap, a Prompt's action). "default" removes the attribute unless
+ * the field is `required`. A stored value that isn't one of the options (hand-written,
+ * or a `{token}` where the game binds it) shows as its own choice so it isn't hidden;
+ * a bindable enum also offers a token input.
+ */
+function EnumField({
+  field,
+  value,
+  onSet,
+}: {
+  field: PropertyField;
+  value: string;
+  onSet: SetAttr;
+}) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const DEFAULT_OPT = "__default__";
+  const options = field.options ?? [];
+  const extra = value !== "" && !options.includes(value) ? value : null;
+  const selected = value === "" ? DEFAULT_OPT : value;
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-1.5">
+        <Select
+          value={selected}
+          onValueChange={(v) => setProblem(onSet(field.name, v === DEFAULT_OPT ? "" : v))}
+        >
+          <SelectTrigger size="sm" className="min-w-28 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {!field.required && <SelectItem value={DEFAULT_OPT}>default</SelectItem>}
+            {options.map((o) => (
+              <SelectItem key={o} value={o}>
+                {o}
+              </SelectItem>
+            ))}
+            {extra !== null && (
+              <SelectItem value={extra}>
+                {isBoundField(extra) ? extra : `${extra} (not allowed)`}
+              </SelectItem>
+            )}
+          </SelectContent>
+        </Select>
+        {!field.literalOnly && (
+          <DraftInput
+            value={isBoundField(value) ? value : ""}
+            onTry={(v) => onSet(field.name, v)}
+            placeholder="or {token}"
+            className={cn("h-7 flex-1 text-xs", isBoundField(value) && boundInputClass)}
+          />
+        )}
+      </div>
+      {problem !== null && <p className="text-[10px] text-red-400">{problem}</p>}
+    </div>
+  );
+}
+
+/**
+ * Multi-part values (`minSize`, `padding`, `margin`, `pivot`, `gutter`) as one input
+ * per {@link PropertyField.parts} label. Clearing every part removes the attribute; while
+ * only some parts are filled nothing is written (the game wants every part).
+ */
+function ListField({
+  field,
+  value,
+  onSet,
+}: {
+  field: PropertyField;
+  value: string;
+  onSet: SetAttr;
+}) {
+  const parts = field.parts ?? [];
+  const stored = value === "" ? parts.map(() => "") : value.split(",").map((p) => p.trim());
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const shown = draft ?? stored;
+
+  const change = (index: number, text: string) => {
+    const next = parts.map((_, i) => (i === index ? text : (shown[i] ?? "")));
+    setDraft(next);
+    if (next.every((p) => p.trim() === "")) {
+      setProblem(onSet(field.name, ""));
+    } else if (next.some((p) => p.trim() === "")) {
+      setProblem(`fill in every part (${parts.join(", ")})`);
+    } else {
+      setProblem(onSet(field.name, next.map((p) => p.trim()).join(",")));
+    }
+  };
+
+  return (
+    // Leaving the group (not just one of its inputs) drops an unwritten draft. A
+    // fieldset (reset to lay out like a plain block) is the group element.
+    <fieldset
+      aria-label={field.label}
+      className="m-0 min-w-0 border-0 p-0"
+      onBlur={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setDraft(null);
+        setProblem(null);
+      }}
+    >
+      <div className={cn("grid gap-1.5", parts.length > 2 ? "grid-cols-4" : "grid-cols-2")}>
+        {parts.map((label, i) => (
+          <div key={label} className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-muted-foreground/80">{label}</span>
+            <Input
+              value={shown[i] ?? ""}
+              onChange={(e) => change(i, e.currentTarget.value)}
+              placeholder={field.decimal ? "0.5" : "0"}
+              aria-label={`${field.label} ${label}`}
+              className={cn("h-7 text-xs", problem !== null && invalidInputClass)}
+            />
+          </div>
+        ))}
+      </div>
+      {problem !== null && <p className="mt-0.5 text-[10px] text-red-400">{problem}</p>}
+    </fieldset>
   );
 }
 
@@ -735,10 +1016,12 @@ const boundInputClass = "border-sky-500/60 bg-sky-500/10 font-mono text-sky-300"
 /**
  * `position`/`size` as four labeled inputs (scale-x, scale-y, offset-x,
  * offset-y). Each field accepts a literal OR a `{token}`; bound fields are
- * styled distinctly. The serialized attr stays the comma form.
+ * styled distinctly. The serialized attr stays the comma form. A size's offset
+ * field also takes `auto` (size to content, when its relative part is 0). Values the
+ * game refuses aren't written (`onSet` reports why).
  *
- * When `literalOnly` is set (grid `cellSize`, whose structure is stamped at load and
- * cannot bind), each field drops the `{token}` affordance — no bound styling, and the
+ * When `literalOnly` is set (grid `cellSize`, a Component's position and size, read
+ * once at load), each field drops the `{token}` affordance — no bound styling, and the
  * placeholder advertises "literal only" — mirroring the literal-only text field.
  */
 function CompoundField({
@@ -749,10 +1032,13 @@ function CompoundField({
 }: {
   name: string;
   value: string;
-  onSet: (name: string, value: string) => void;
+  onSet: SetAttr;
   literalOnly?: boolean;
 }) {
   const fields = parseCompound(value);
+  // The game's reason when the last edit wasn't written (a value it refuses, such as
+  // `12.5` pixels or `auto` beside a relative part); shown until the field is left.
+  const [problem, setProblem] = useState<string | null>(null);
   // Transient edit buffer for the CURRENTLY-FOCUSED field ONLY (task 521). While
   // a field has focus its display comes from `draft` — which may be EMPTY
   // mid-edit, so clearing a cell no longer snaps a `0` back in and typing `23`
@@ -768,40 +1054,46 @@ function CompoundField({
     // field DEFERS (compoundLiveWrite → null) so the store isn't coerced to 0
     // mid-edit. The blur flush lands the 0 (four well-formed segments) then.
     const next = compoundLiveWrite(fields, key, text);
-    if (next != null && next !== value) onSet(name, next);
+    setProblem(next != null && next !== value ? onSet(name, next) : null);
   };
 
   // Blur boundary: flush the buffered field through formatCompound (an empty
   // field coerces to `0` here) and drop the buffer so the field re-reads the
-  // value prop. Only fires for the field that actually holds the buffer.
+  // value prop. Only fires for the field that actually holds the buffer. A flush
+  // the game would refuse isn't written, so the field shows the stored value again.
   const flush = (key: keyof CompoundFields) => {
     if (!draft || draft.key !== key) return;
     const next = formatCompound({ ...fields, [key]: draft.text });
     if (next !== value) onSet(name, next);
     setDraft(null);
+    setProblem(null);
   };
 
   return (
-    <div className="grid grid-cols-2 gap-1.5">
-      {COMPOUND_FIELD_LABELS.map(({ key, label }) => {
-        const fieldValue = draft?.key === key ? draft.text : fields[key];
-        return (
-          <div key={key} className="flex flex-col gap-0.5">
-            <span className="text-[10px] text-muted-foreground/80">{label}</span>
-            <Input
-              value={fieldValue}
-              onChange={(e) => change(key, e.currentTarget.value)}
-              onBlur={() => flush(key)}
-              placeholder={literalOnly ? "0" : "0 or {token}"}
-              aria-label={label}
-              className={cn(
-                "h-7 text-xs",
-                !literalOnly && isBoundField(fieldValue) && boundInputClass,
-              )}
-            />
-          </div>
-        );
-      })}
+    <div>
+      <div className="grid grid-cols-2 gap-1.5">
+        {COMPOUND_FIELD_LABELS.map(({ key, label }) => {
+          const fieldValue = draft?.key === key ? draft.text : fields[key];
+          return (
+            <div key={key} className="flex flex-col gap-0.5">
+              <span className="text-[10px] text-muted-foreground/80">{label}</span>
+              <Input
+                value={fieldValue}
+                onChange={(e) => change(key, e.currentTarget.value)}
+                onBlur={() => flush(key)}
+                placeholder={literalOnly ? "0" : "0 or {token}"}
+                aria-label={label}
+                className={cn(
+                  "h-7 text-xs",
+                  !literalOnly && isBoundField(fieldValue) && boundInputClass,
+                  draft?.key === key && problem !== null && invalidInputClass,
+                )}
+              />
+            </div>
+          );
+        })}
+      </div>
+      {problem !== null && <p className="mt-0.5 text-[10px] text-red-400">{problem}</p>}
     </div>
   );
 }
@@ -820,7 +1112,7 @@ function BooleanField({
 }: {
   name: string;
   value: string;
-  onSet: (name: string, value: string) => void;
+  onSet: SetAttr;
   literalOnly?: boolean;
 }) {
   const bound = isBoundField(value);
@@ -866,15 +1158,21 @@ function BooleanField({
           {bound && <SelectItem value="__token__">{`{token}`}</SelectItem>}
         </SelectContent>
       </Select>
-      <Input
-        value={value}
-        onChange={(e) => onSet(name, e.currentTarget.value)}
-        placeholder="or {token}"
-        className={cn("h-7 flex-1 text-xs", bound && boundInputClass)}
-      />
+      {/* Only a {token} is written from here: `True` or `1` would fail the load. */}
+      <div className="flex-1">
+        <DraftInput
+          value={bound ? value : ""}
+          onTry={(v) => (v === "" || isBoundField(v) ? onSet(name, v) : TOKEN_ONLY_PROBLEM)}
+          placeholder="or {token}"
+          className={cn("h-7 text-xs", bound && boundInputClass)}
+        />
+      </div>
     </div>
   );
 }
+
+/** Why the boolean's token box refused a typed literal. */
+const TOKEN_ONLY_PROBLEM = "type a {token} here, or choose true or false";
 
 /** `texture` via the shared sprite selector; also accepts a `{token}`. */
 function SpriteField({
@@ -884,15 +1182,15 @@ function SpriteField({
 }: {
   name: string;
   value: string;
-  onSet: (name: string, value: string) => void;
+  onSet: SetAttr;
 }) {
   const bound = isBoundField(value);
   return (
     <div className="space-y-1">
       {!bound && <SpritePicker value={value} onChange={(n) => onSet(name, n)} />}
-      <Input
+      <DraftInput
         value={value}
-        onChange={(e) => onSet(name, e.currentTarget.value)}
+        onTry={(v) => onSet(name, v)}
         placeholder="sprite name or {token}"
         className={cn("h-7 text-xs", bound && boundInputClass)}
       />
@@ -913,7 +1211,7 @@ function ColorField({
 }: {
   name: string;
   value: string;
-  onSet: (name: string, value: string) => void;
+  onSet: SetAttr;
 }) {
   const palette = usePalette();
   const bound = isBoundField(value);
@@ -1015,12 +1313,16 @@ function ColorField({
             </p>
           </PopoverContent>
         </Popover>
-        <Input
-          value={value}
-          onChange={(e) => onSet(name, e.currentTarget.value)}
-          placeholder="palette name, r,g,b,a, or {token}"
-          className={cn("h-7 flex-1 font-mono text-xs", bound && boundInputClass)}
-        />
+        {/* `#ff0000` or `255,0,0` isn't written: the game reads a palette name or
+          r,g,b,a with every part 0 to 255. */}
+        <div className="min-w-0 flex-1">
+          <DraftInput
+            value={value}
+            onTry={(v) => onSet(name, v)}
+            placeholder="palette name, r,g,b,a, or {token}"
+            className={cn("h-7 font-mono text-xs", bound && boundInputClass)}
+          />
+        </div>
       </div>
     </div>
   );
@@ -1044,9 +1346,12 @@ function FreeformRows({
   onReplace,
 }: {
   node: GuiNode;
-  onReplace: (attrs: Record<string, string>) => void;
+  onReplace: (attrs: Record<string, string>) => string | null;
 }) {
   const isComponent = node.tag === "Component";
+  // Why the last row edit wasn't written (it would add a load problem, such as
+  // `direction` on a Panel); the row keeps what was typed until it's fixed or removed.
+  const [problem, setProblem] = useState<string | null>(null);
 
   // Local rows are the source of truth WHILE editing; `node.attrs` is synced in
   // on external change. The initializer derives fresh rows (with fresh ids) for
@@ -1070,7 +1375,7 @@ function FreeformRows({
   // skips them) but stay in local state so the user can keep filling them in.
   const apply = (next: OverrideRow[]) => {
     setRows(next);
-    onReplace(rowsToAttrs(node, next));
+    setProblem(onReplace(rowsToAttrs(node, next)));
   };
 
   const setName = (id: string, name: string) =>
@@ -1105,6 +1410,9 @@ function FreeformRows({
           </button>
         )}
       </div>
+      {problem !== null && (
+        <p className="mb-1 text-[10px] text-red-400">Not written: {problem}</p>
+      )}
       {rows.length === 0 ? (
         <p className="text-muted-foreground/60 text-xs">No override properties.</p>
       ) : (

@@ -105,6 +105,7 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
       "Component",
       "Glyph",
       "PromptBar",
+      "Stack",
       "GridLayout",
     ]);
   });
@@ -117,6 +118,7 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
       "Component",
       "Glyph",
       "PromptBar",
+      "Stack",
       "GridLayout",
     ]);
   });
@@ -156,6 +158,7 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
       "Glyph",
       "PromptBar",
       "Prompt",
+      "Stack",
     ];
     for (const tag of tags) {
       expect(allowedChildTags(node("x", tag))).not.toContain("View");
@@ -164,7 +167,7 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
 
   it("a Panel/View that ALREADY contains a GridLayout no longer offers GridLayout", () => {
     const panelWithGrid = node("p", "Panel", [node("g", "GridLayout")]);
-    const boxes = ["Panel", "Text", "Component", "Glyph", "PromptBar"];
+    const boxes = ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack"];
     expect(allowedChildTags(panelWithGrid)).toEqual(boxes);
     expect(canAddChild(panelWithGrid, "GridLayout")).toBe(false);
 
@@ -173,13 +176,26 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
     expect(canAddChild(viewWithGrid, "GridLayout")).toBe(false);
   });
 
-  it("an EMPTY GridLayout offers its single child tags (Panel, Text, Component, Glyph)", () => {
+  it("an EMPTY GridLayout offers its single child tags (Panel, Text, Component, Glyph, Stack)", () => {
     expect(allowedChildTags(node("g", "GridLayout"))).toEqual([
       "Panel",
       "Text",
       "Component",
       "Glyph",
+      "Stack",
     ]);
+  });
+
+  it("a Stack holds the boxes but never a GridLayout (its cells would become Stack children)", () => {
+    expect(allowedChildTags(node("s", "Stack"))).toEqual([
+      "Panel",
+      "Text",
+      "Component",
+      "Glyph",
+      "PromptBar",
+      "Stack",
+    ]);
+    expect(canAddChild(node("s", "Stack"), "GridLayout")).toBe(false);
   });
 
   it("a GridLayout that already has a child offers NOTHING (no +)", () => {

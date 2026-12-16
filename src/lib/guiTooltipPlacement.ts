@@ -17,20 +17,52 @@
  *      single coordinate space. The stage is drawn `translate(pan) scale(scale)` from
  *      its top-left, so `logical = (screen - stageScreenOrigin) / scale`.
  *
- * ANCHORING CONTRACT (task 516, engine ground truth — worlds-cpp GUILoader.cpp:370):
- * the engine parents the loaded tooltip subtree to the PROVIDER element ("it needs a
- * parent to compare its size and position to"), so the tooltip's geometry resolves
- * against the HOVERED ELEMENT'S RECT and placement is authored entirely by the tooltip
- * component itself (a child at `position="1,1,0,0"` sits at the provider's bottom-right
- * corner). The preview therefore renders the tooltip in a frame EQUAL to the provider's
- * stage rect — there is no editor-side placement policy. The design doc's stage-7
- * placement (below-anchor gap / flip / clamp / a default card size) is FUTURE ENGINE
- * work and is deliberately NOT simulated here; the old `placeTooltip` /
- * `tooltipSizeFromRoot` helpers were removed with it. What remains is the hit-test +
- * coordinate-conversion core that feeds the provider rect straight to the overlay.
- *
- * @see design/xgui_mouse_input.md — "Stage 7 — Overlay root + tooltip system" (future)
+ *   3. PLACEMENT (`placeTooltip`) — where the game puts a tooltip of a given size
+ *      beside its owner (`XGUI::PlaceTooltip`, worlds-cpp `XGUI.cpp`, step 3's FOC-7):
+ *      right, left, below, then above, the first that fits on the canvas, else the
+ *      roomiest side slid onto it. Since step 2a a tooltip is sized to its content
+ *      (`auto` both ways, with the canvas as its room); the preview measures the
+ *      rendered card and places it with this.
  */
+
+/** The gap between a tooltip and its owner, in stage pixels (`TOOLTIP_GAP`, `XGUI.h`). */
+export const TOOLTIP_GAP = 8;
+
+/**
+ * Where a `w`×`h` tooltip goes beside `owner` on a `canvasW`×`canvasH` canvas, as
+ * `XGUI::PlaceTooltip` decides.
+ */
+export function placeTooltip(
+  owner: StageRect,
+  w: number,
+  h: number,
+  canvasW: number,
+  canvasH: number,
+): { x: number; y: number } {
+  // Slides start so [start, start + size) lies in [0, limit), or to 0 when it can't.
+  const clamp = (start: number, size: number, lim: number) =>
+    Math.max(0, Math.min(start, lim - size));
+  const onCanvas = (x: number, y: number) =>
+    x >= 0 && y >= 0 && x + w <= canvasW && y + h <= canvasH;
+  const alongY = clamp(owner.y, h, canvasH);
+  const alongX = clamp(owner.x, w, canvasW);
+  const rightX = owner.x + owner.width + TOOLTIP_GAP;
+  const belowY = owner.y + owner.height + TOOLTIP_GAP;
+  // In preference order; room is the space on that side as a share of the
+  // tooltip's size along the same axis.
+  const sides = [
+    { x: rightX, y: alongY, room: (canvasW - rightX) / Math.max(w, 1) },
+    { x: owner.x - TOOLTIP_GAP - w, y: alongY, room: (owner.x - TOOLTIP_GAP) / Math.max(w, 1) },
+    { x: alongX, y: belowY, room: (canvasH - belowY) / Math.max(h, 1) },
+    { x: alongX, y: owner.y - TOOLTIP_GAP - h, room: (owner.y - TOOLTIP_GAP) / Math.max(h, 1) },
+  ];
+  let roomiest = sides[0];
+  for (const side of sides) {
+    if (onCanvas(side.x, side.y)) return { x: side.x, y: side.y };
+    if (side.room > roomiest.room) roomiest = side;
+  }
+  return { x: clamp(roomiest.x, w, canvasW), y: clamp(roomiest.y, h, canvasH) };
+}
 
 /** A rect in stage-logical space: top-left `x`/`y` plus `width`/`height`. */
 export type StageRect = { x: number; y: number; width: number; height: number };

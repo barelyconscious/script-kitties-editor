@@ -5,8 +5,9 @@
  * {@link saveOpenComponent} and the store's dirty discipline:
  *
  *  - `save()` serializes + persists the open component (XML + controller). On
- *    success it dispatches `markSaved` (clears dirty) and resolves `true`. On
- *    failure it records the error, leaves dirty SET, and resolves `false` —
+ *    success it dispatches `markSaved` (clears dirty) and resolves `true`. A file
+ *    with a problem the game's loader refuses isn't written (`saveRefusal`): that,
+ *    like a failed write, records the error, leaves dirty SET, and resolves `false` —
  *    never throwing at the call site, so the component-switch guard can branch
  *    on the boolean without a try/catch (design risk #5).
  *  - `saving` gates the button (and the prompt's Save action) so a double-click
@@ -17,6 +18,8 @@
  */
 
 import { useCallback, useState } from "react";
+import { loadPaletteNames } from "../../lib/guiPalette";
+import { resolveAssetLookup } from "./assetLookup";
 import { useEditorStore } from "./editorState";
 import { saveOpenComponent } from "./saveComponent";
 
@@ -39,7 +42,6 @@ export function useComponentSave(): ComponentSave {
   const { state, dispatch } = useEditorStore();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   const open = state.open;
 
   const save = useCallback(async (): Promise<boolean> => {
@@ -49,7 +51,15 @@ export function useComponentSave(): ComponentSave {
     setSaving(true);
     setError(null);
     try {
-      await saveOpenComponent(open);
+      // Check against the settled palette and every file the tree names, not what
+      // happens to be loaded yet: a still-loading palette would otherwise read as
+      // empty. A failed palette fetch leaves `null`, and colour names then refuse
+      // the save ("palette not loaded").
+      const [paletteNames, assets] = await Promise.all([
+        loadPaletteNames(),
+        resolveAssetLookup(open.root),
+      ]);
+      await saveOpenComponent(open, { paletteNames, assets });
       // Only clear dirty once the two-file save fully landed.
       dispatch({ type: "markSaved" });
       return true;

@@ -375,8 +375,12 @@ function MainContent({ active }: { active: boolean }) {
       {/* A failed save surfaces here and KEEPS the component dirty (design risk
           #5) so the user knows the save didn't land and can retry. */}
       {error && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-destructive/10 px-3 py-1.5 text-destructive text-xs">
-          <span className="min-w-0 truncate">Save failed: {error}</span>
+        <div className="flex shrink-0 items-start justify-between gap-2 border-b bg-destructive/10 px-3 py-1.5 text-destructive text-xs">
+          {/* A refused save lists the game's load problems one per line, so the text
+              wraps and keeps its line breaks rather than truncating to the first. */}
+          <span className="max-h-40 min-w-0 overflow-y-auto whitespace-pre-line break-words">
+            Save failed: {error}
+          </span>
           <button
             type="button"
             onClick={clearError}

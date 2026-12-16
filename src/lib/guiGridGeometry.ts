@@ -29,6 +29,7 @@
  * @see design/gridlayout_cell_geometry.md — the settled cell size/position contract.
  */
 
+import { parseInts } from "./guiDim";
 import { parseUDim2 } from "./guiGeometry";
 
 /** A cell's geometry as the raw `position`/`size` comma strings the renderer consumes. */
@@ -108,55 +109,35 @@ export function cellGeometryFixed(
 }
 
 /**
- * The outcome of parsing a `rows`/`columns` attribute (locked rules):
- *   - `{ kind: "count", value }` — a usable positive integer count (the default `1`
- *     when the attribute is absent/blank/garbage).
- *   - `{ kind: "empty" }` — an explicit `0`, which renders NO slots (the caller warns
- *     and the grid draws nothing).
+ * The outcome of parsing a `rows`/`columns` attribute:
+ *   - `{ kind: "count", value }` — a positive whole count.
+ *   - `{ kind: "empty" }` — no cells: `0`, or no attribute at all.
  *
- * Negative or fractional values are floored toward a sane count: a value `< 1` other
- * than a clean `0` is treated as the default `1` rather than producing a broken grid;
- * a fractional positive value is truncated to its integer part (≥ 1). The explicit
- * `0` case is special because the design calls it out as "warn + render nothing".
+ * The game reads `rows`/`columns` with pugixml's `as_int()` (`XGridLayout::Rows`,
+ * `GUILoader.h`), so a missing one is 0 and the grid stamps no cells. A value that
+ * isn't a whole number, 0 or more, fails the screen's load (`CheckLayoutNode`); the
+ * editor's validator flags it and the preview draws no cells for it.
  */
 export type GridDimension = { kind: "count"; value: number } | { kind: "empty" };
 
-/**
- * Parse a `rows`/`columns` attribute string per the locked rules: default `1` when
- * absent/blank/non-numeric; an explicit `0` → `empty` (warn + render nothing); any
- * other value truncated to a positive integer count.
- *
- * `rows`/`columns` are LITERALS (no token support — design "Attributes"), so this is
- * a plain numeric parse, not a binding resolution.
- */
+/** Parse a `rows`/`columns` attribute as the game does (see {@link GridDimension}). */
 export function parseGridDimension(raw: string | undefined): GridDimension {
-  if (raw === undefined) return { kind: "count", value: 1 };
-  const trimmed = raw.trim();
-  if (trimmed === "") return { kind: "count", value: 1 };
-  const n = Number(trimmed);
-  if (!Number.isFinite(n)) return { kind: "count", value: 1 };
-  const truncated = Math.trunc(n);
-  if (truncated === 0) return { kind: "empty" };
-  // A negative/sub-1 count is meaningless; fall back to the default rather than
-  // emitting zero/negative slots. A fractional positive truncates toward its floor.
-  if (truncated < 1) return { kind: "count", value: 1 };
-  return { kind: "count", value: truncated };
+  if (raw === undefined) return { kind: "empty" };
+  const parsed = parseInts(raw, 1);
+  if (!parsed.ok || parsed.value[0] <= 0) return { kind: "empty" };
+  return { kind: "count", value: parsed.value[0] };
 }
 
+/** The gutter the game uses when a GridLayout has none (`CheckGutter`, `GUILoader.cpp`). */
+export const DEFAULT_GUTTER = { x: 5, y: 5 } as const;
+
 /**
- * Parse a `gutter="x,y"` attribute into its two pixel offsets, defaulting each
- * field to 0 (a missing/blank/garbage field → 0, matching the geometry parser's
- * literal-only fallback). An absent attribute yields `{ x: 0, y: 0 }`.
- *
- * `gutter` is a LITERAL (no token support — design "Attributes"), so this is a plain
- * numeric parse with a 0 fallback rather than a binding resolution.
+ * Parse a `gutter="x,y"` attribute into its two pixel gaps. Absent, the game uses
+ * {@link DEFAULT_GUTTER}; a value that isn't two whole numbers fails the screen's
+ * load, which the validator flags, and the preview then uses the default too.
  */
 export function parseGutter(gutter: string | undefined): { x: number; y: number } {
-  const parts = (gutter ?? "").split(",");
-  const x = Number((parts[0] ?? "").trim());
-  const y = Number((parts[1] ?? "").trim());
-  return {
-    x: Number.isFinite(x) ? x : 0,
-    y: Number.isFinite(y) ? y : 0,
-  };
+  if (gutter === undefined) return { ...DEFAULT_GUTTER };
+  const parsed = parseInts(gutter, 2);
+  return parsed.ok ? { x: parsed.value[0], y: parsed.value[1] } : { ...DEFAULT_GUTTER };
 }

@@ -207,14 +207,15 @@ describe("fieldsForTag", () => {
     expect(panel.find((f) => f.name === "position")?.kind).toBe("compound");
   });
 
-  it("exposes a bindable layer field on Component (task 486)", () => {
+  it("exposes a whole-number layer field on Component (task 486)", () => {
     // A Component renders as a leaf in the parent tree, so the F5b z-order applies
-    // its layer; the schema just makes it editable. Text-kind so it accepts an
-    // integer literal or a {token}.
+    // its layer; the schema just makes it editable. The game reads layer once at
+    // load, so it's a literal whole number.
     const fields = fieldsForTag("Component");
     const layer = fields.find((f) => f.name === "layer");
     expect(layer).toBeDefined();
-    expect(layer?.kind).toBe("text");
+    expect(layer?.kind).toBe("int");
+    expect(layer?.literalOnly).toBe(true);
   });
 
   it("gives the root View a scopeName text field first, then an onKeyPressed handler", () => {
@@ -232,7 +233,7 @@ describe("fieldsForTag", () => {
     expect(onKeyPressed.group).toBe(INTERACTION_GROUP);
   });
 
-  it("gives GridLayout dataCollection (binding) + rows/columns/gutter (literal text) + cellSize (literal compound), in order", () => {
+  it("gives GridLayout dataCollection (binding) + rows/columns (int) + gutter (list) + cellSize (literal compound), in order", () => {
     const fields = fieldsForTag("GridLayout");
     expect(fields.map((f) => f.name)).toEqual([
       "dataCollection",
@@ -242,10 +243,11 @@ describe("fieldsForTag", () => {
       "cellSize",
     ]);
     // dataCollection is a whole-value binding — committed on blur (not per keystroke) so
-    // a half-typed path doesn't spam the additive scaffold. rows/columns/gutter are plain
-    // text; cellSize is a full UDim2 edited through the four-input `compound` UI (same as
-    // position/size), with literalOnly suppressing the per-field token affordance.
-    expect(fields.map((f) => f.kind)).toEqual(["binding", "text", "text", "text", "compound"]);
+    // a half-typed path doesn't spam the additive scaffold. rows/columns are whole
+    // numbers, gutter an x,y pair; cellSize is a full UDim2 edited through the four-input
+    // `compound` UI (same as position/size), with literalOnly suppressing the per-field
+    // token affordance.
+    expect(fields.map((f) => f.kind)).toEqual(["binding", "int", "int", "list", "compound"]);
     // Grid STRUCTURE is stamped at load — it cannot bind — so all four structural attrs are
     // literalOnly; only dataCollection (grammar, resolved at stamp time) is not.
     const byName = new Map(fields.map((f) => [f.name, f]));
@@ -632,11 +634,12 @@ describe("focus and navigation fields (XGUI v2 step 3)", () => {
     }
   });
 
-  it("offers the navigation wrap modes, plus word wrap's false on Text", () => {
+  it("offers the navigation wrap modes, plus word wrap's true/false on Text, as a dropdown", () => {
     const panelWrap = fieldsForTag("Panel").find((f) => f.name === "wrap");
+    expect(panelWrap?.kind).toBe("enum");
     expect(panelWrap?.options).toEqual(["horizontal", "vertical", "both"]);
     const textWrap = fieldsForTag("Text").find((f) => f.name === "wrap");
-    expect(textWrap?.options).toEqual(["false", "horizontal", "vertical", "both"]);
+    expect(textWrap?.options).toEqual(["true", "false", "horizontal", "vertical", "both"]);
   });
 });
 

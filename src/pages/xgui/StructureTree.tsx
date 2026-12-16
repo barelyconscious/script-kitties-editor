@@ -42,6 +42,7 @@ import {
   Plug,
   Plus,
   Pointer,
+  Rows3,
   Trash2,
   TriangleAlert,
   Type,
@@ -59,6 +60,7 @@ import { ComponentPicker } from "./ComponentPicker";
 import { useComponentOpener } from "./componentOpener";
 import { exportedFunctionNames } from "./controllerScript";
 import { useEditorStore } from "./editorState";
+import { onlyEmptyGridProblem, useGuardedDispatch } from "./guardedEdit";
 import { collectTooltipBasenames, type Lint, lintTree, worstSeverity } from "./guiLints";
 import { interactionHandlerFields, nodeHasId, srcBasename } from "./guiProperties";
 import { type DropPlan, type DropZone, dropPlanForPointer } from "./guiTreeDnd";
@@ -135,6 +137,8 @@ function tagColorClass(tag: GuiTag): string {
       // "added" in a diff/VCS).
       return "text-[#86e3c6]";
     case "GridLayout":
+    case "Stack":
+      // The two layout elements share one accent.
       return "text-violet-400";
     case "Glyph":
     case "PromptBar":
@@ -161,6 +165,8 @@ const TAG_ICON: Record<GuiTag, LucideIcon> = {
   Glyph: Gamepad2,
   PromptBar: PanelBottom,
   Prompt: Keyboard,
+  // A Stack lays its children out in rows (or columns).
+  Stack: Rows3,
 };
 
 export function StructureTree() {
@@ -183,10 +189,22 @@ export function StructureTree() {
     () => (open?.controllerText != null ? exportedFunctionNames(open.controllerText) : null),
     [open?.controllerText],
   );
+  // Every tree edit below goes through `tryDispatch`, which refuses one that would add
+  // a load problem; `opts` are the same palette and file lookups the badges use.
+  const { opts, tryDispatch } = useGuardedDispatch();
+  // Why the last tree edit was refused, or the note after adding a GridLayout.
+  const [notice, setNotice] = useState<{ text: string; refused: boolean } | null>(null);
   const lints = useMemo(
     () =>
-      root ? lintTree(root, { exportedFunctions, resolveComponent: resolveTooltip }) : NO_LINTS,
-    [root, exportedFunctions, resolveTooltip],
+      root
+        ? lintTree(root, {
+            exportedFunctions,
+            resolveComponent: resolveTooltip,
+            paletteNames: opts.paletteNames,
+            assets: opts.assets,
+          })
+        : NO_LINTS,
+    [root, exportedFunctions, resolveTooltip, opts],
   );
 
   // ── Drag-and-drop re-parenting (task 513) ──────────────────────────────────
@@ -390,14 +408,37 @@ export function StructureTree() {
     // legal zone.
     suppressClickRef.current = true;
     if (plan) {
-      dispatch({
-        type: "moveNode",
-        nodeId: g.nodeId,
-        targetParentId: plan.targetParentId,
-        index: plan.index,
-      });
+      report(
+        tryDispatch({
+          type: "moveNode",
+          nodeId: g.nodeId,
+          targetParentId: plan.targetParentId,
+          index: plan.index,
+        }),
+      );
       // Keep the moved node selected (its nodeId survives the move).
       dispatch({ type: "select", nodeId: g.nodeId });
+    }
+  };
+
+  // Show why an edit was refused, or clear the last notice when it went through.
+  const report = (refusal: string | null) =>
+    setNotice(refusal === null ? null : { text: `Not done: ${refusal}`, refused: true });
+
+  // Adds go through the guard too. A new GridLayout always starts without its cell
+  // template, which the game refuses, so that one problem is let through and the
+  // notice says what's still needed before the file can be saved.
+  const add = (parentNodeId: string, child: GuiNode) => {
+    const refusal = tryDispatch({ type: "addChildNode", parentNodeId, child }, (introduced) =>
+      onlyEmptyGridProblem({ type: "addChildNode", parentNodeId, child }, introduced),
+    );
+    if (refusal === null && child.tag === "GridLayout") {
+      setNotice({
+        text: "Added a GridLayout. Add its one cell template (a Panel, Text, Component, Glyph or Stack) inside it; the game won't load the file, so it can't be saved, until it has one.",
+        refused: false,
+      });
+    } else {
+      report(refusal);
     }
   };
 
@@ -414,24 +455,17 @@ export function StructureTree() {
       setPickerParentId(parentNodeId);
       return;
     }
-    // Pass the parent's tag so a child added UNDER a GridLayout is created without
-    // its own default position/size (the grid owns its child's geometry).
-    const parentTag = findNode(open.root, parentNodeId)?.tag;
-    dispatch({
-      type: "addChildNode",
-      parentNodeId,
-      child: makeChildNode(tag, undefined, parentTag),
-    });
+    // Pass the parent so a child added UNDER a GridLayout is created without its own
+    // default position/size (the grid owns its child's geometry), and one under a
+    // Stack or an `auto` parent gets defaults the game accepts there.
+    const parent = findNode(open.root, parentNodeId);
+    add(parentNodeId, makeChildNode(tag, undefined, parent?.tag, parent?.attrs));
   };
 
   const handlePickComponent = (basename: string) => {
     if (pickerParentId == null) return;
-    const parentTag = findNode(open.root, pickerParentId)?.tag;
-    dispatch({
-      type: "addChildNode",
-      parentNodeId: pickerParentId,
-      child: makeChildNode("Component", basename, parentTag),
-    });
+    const parent = findNode(open.root, pickerParentId);
+    add(pickerParentId, makeChildNode("Component", basename, parent?.tag, parent?.attrs));
     setPickerParentId(null);
   };
 
@@ -440,7 +474,7 @@ export function StructureTree() {
   // both here (the pure `removeNode` no-ops on the root) and at the affordance level
   // (no trash/menu item is rendered for the root).
   const handleRemove = (nodeId: string) => {
-    dispatch({ type: "removeNode", nodeId });
+    report(tryDispatch({ type: "removeNode", nodeId }));
   };
 
   // Duplicate a node (and its whole subtree) as its next sibling via the
@@ -450,7 +484,7 @@ export function StructureTree() {
   // reducer no-ops an illegal duplication — and at the affordance level, where the
   // menu item is hidden for the root and the grid-capped cases).
   const handleDuplicate = (nodeId: string) => {
-    dispatch({ type: "duplicateNode", nodeId });
+    report(tryDispatch({ type: "duplicateNode", nodeId }));
   };
 
   // Add-handler action (task 507): wire an interaction handler onto a node by
@@ -462,7 +496,7 @@ export function StructureTree() {
   const handleAddHandler = (nodeId: string, attr: string) => {
     const node = findNode(open.root, nodeId);
     if (!node) return;
-    dispatch({ type: "setNodeAttrs", nodeId, attrs: { ...node.attrs, [attr]: "" } });
+    report(tryDispatch({ type: "setNodeAttrs", nodeId, attrs: { ...node.attrs, [attr]: "" } }));
     dispatch({ type: "select", nodeId });
     // TODO(xgui interaction — PUNTED, task 507 / Matt): Lua controller stub injection
     // is deliberately NOT done here. When it is built, adding a handler should ALSO
@@ -495,6 +529,26 @@ export function StructureTree() {
       onPointerCancel={handlePointerUp}
       onClickCapture={handleClickCapture}
     >
+      {notice !== null && (
+        <div
+          className={cn(
+            "mx-2 mb-1 flex items-start gap-2 rounded-md border px-2 py-1 text-[11px]",
+            notice.refused
+              ? "border-red-500/50 bg-red-500/10 text-red-300"
+              : "border-amber-500/50 bg-amber-500/10 text-amber-200",
+          )}
+        >
+          <span className="min-w-0 flex-1">{notice.text}</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setNotice(null)}
+            className="shrink-0 rounded px-1 hover:bg-muted"
+          >
+            ×
+          </button>
+        </div>
+      )}
       <ul>
         <TreeRow
           root={rootNode}

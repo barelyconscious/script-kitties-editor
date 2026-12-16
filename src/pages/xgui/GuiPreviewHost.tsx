@@ -32,7 +32,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  applyDragDelta,
+  dragAttrs,
   fitView,
   panBy,
   refitTriggerKey,
@@ -47,8 +47,7 @@ import { useEditorStore } from "./editorState";
 import { GuiPreview } from "./GuiPreview";
 import { GuiPreviewToolbar } from "./GuiPreviewToolbar";
 import { gridLayerStyle, VIEWPORT_VOID_COLOR } from "./guiBlueprintGrid";
-import { withAttr } from "./guiProperties";
-import { findNode, pruneNodes } from "./guiTreeEdit";
+import { findNode, nodePath, pruneNodes } from "./guiTreeEdit";
 
 export type GuiPreviewHostProps = {
   /** The parsed component to preview. */
@@ -278,11 +277,14 @@ export function GuiPreviewHost({ root, model }: GuiPreviewHostProps) {
     }
   };
 
-  // F7 drag-to-move: capture the dragged node's `position` at drag START so each
-  // move applies the CUMULATIVE delta to that fixed base — `applyDragDelta` is
+  // F7 drag-to-move: capture the dragged node's attributes at drag START so each
+  // move applies the CUMULATIVE delta to that fixed base — `dragAttrs` is
   // idempotent per-move, so writing the absolute (start-relative) delta every move
   // never drifts. Held in a ref (not state) so capturing it doesn't re-render.
-  const dragBasePosition = useRef<string | undefined>(undefined);
+  // `inStack` is whether the node's parent is a <Stack>, which places it itself.
+  const dragBase = useRef<{ attrs: Readonly<Record<string, string>>; inStack: boolean } | null>(
+    null,
+  );
   // A per-GESTURE coalescing key (task 470): every `setNodeAttrs` of one drag
   // shares it, so the whole gesture collapses to ONE undo step instead of one per
   // pointermove. A fresh key is minted on each drag start, so the next gesture
@@ -290,21 +292,26 @@ export function GuiPreviewHost({ root, model }: GuiPreviewHostProps) {
   const dragCoalesceKey = useRef<string>("");
 
   const handleDragStart = (nodeId: string) => {
-    const node = findNode(root, nodeId);
-    dragBasePosition.current = node?.attrs.position;
+    const path = nodePath(root, nodeId);
+    const node = path?.[path.length - 1];
+    dragBase.current = node
+      ? { attrs: node.attrs, inStack: path?.[path.length - 2]?.tag === "Stack" }
+      : null;
     dragCoalesceKey.current = `drag:${nodeId}:${Date.now()}`;
   };
 
   const handleDragMove = (nodeId: string, totalDx: number, totalDy: number) => {
     const node = findNode(root, nodeId);
-    if (!node) return;
-    // Apply the cumulative delta to the position captured at drag start; the offset
-    // half tracks the cursor while the scale half is preserved verbatim.
-    const nextPosition = applyDragDelta(dragBasePosition.current, totalDx, totalDy);
+    const base = dragBase.current;
+    if (!node || !base) return;
+    // Apply the cumulative delta to what the node had at drag start: its position's
+    // offset half, its anchor offset or its margins (see `dragAttrs`).
+    const patch = dragAttrs(base.attrs, totalDx, totalDy, base.inStack);
+    if (!patch) return;
     dispatch({
       type: "setNodeAttrs",
       nodeId,
-      attrs: withAttr(node.attrs, "position", nextPosition),
+      attrs: { ...node.attrs, ...patch },
       // One undo step per gesture (see `dragCoalesceKey`).
       coalesceKey: dragCoalesceKey.current,
     });

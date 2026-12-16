@@ -20,6 +20,7 @@
  */
 
 import { type GuiNode, type GuiTag, mintNodeId } from "../../lib/guiNode";
+import { staticAutoAxes } from "../../lib/guiValidate";
 import type { GuiFolder } from "./guiTree";
 
 /**
@@ -75,9 +76,11 @@ export function treeNodePrimaryLabel(node: GuiNode): { text: string; placeholder
  *    container, so sibling grids are meaningless). A `<Glyph>` is built as a Panel
  *    by the engine (`GUILoader::GetGlyph`), so it holds children the same way
  *    (`component_prompt.xml` nests its label in one).
- *  - `<GridLayout>` repeats a SINGLE child of tag Panel/Text/Component/Glyph — so it
- *    offers those ONLY while it is empty, and offers NOTHING once it has its
+ *  - `<GridLayout>` repeats a SINGLE child of tag Panel/Text/Component/Glyph/Stack — so
+ *    it offers those ONLY while it is empty, and offers NOTHING once it has its
  *    one child (no `+`).
+ *  - `<Stack>` holds the same boxes as a Panel but no `<GridLayout>` (its cells would
+ *    become separate Stack children, which the game refuses).
  *  - `<PromptBar>` holds `<Prompt>`s only; a `<Prompt>` is a leaf.
  *
  * Returned in a stable, human-sensible order (containers first, then GridLayout) so
@@ -90,16 +93,18 @@ export function allowedChildTags(parent: GuiNode): GuiTag[] {
     case "Panel":
     case "Glyph": {
       // Visual container: any box-producing child plus a single <GridLayout>.
-      const boxes: GuiTag[] = ["Panel", "Text", "Component", "Glyph", "PromptBar"];
+      const boxes: GuiTag[] = ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack"];
       return hasGrid ? boxes : [...boxes, "GridLayout"];
     }
+    case "Stack":
+      return ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack"];
     case "Text":
       // A <Text> is a LEAF: it carries text content and cannot hold child elements
       // (nesting children under a <Text> is a parse error in the runtime). Empty.
       return [];
     case "GridLayout":
       // A grid repeats ONE child; offer its legal child tags only while empty.
-      return parent.children.length === 0 ? ["Panel", "Text", "Component", "Glyph"] : [];
+      return parent.children.length === 0 ? ["Panel", "Text", "Component", "Glyph", "Stack"] : [];
     case "Component":
     case "Prompt":
       // <Component> and <Prompt> are childless by rule.
@@ -142,8 +147,8 @@ export const DEFAULT_TEXT_COLOR_NAME = "TextDefault";
  *    color is presentational (not geometry), so it is set even under a GridLayout.
  *  - `<Component>` carries the chosen `src` basename (the picker supplies it) plus
  *    the same default geometry; it has NO children by rule.
- *  - `<GridLayout>` gets `rows="1"`/`columns="1"` (the documented defaults);
- *    `gutter` defaults to "0,0" at render time so it need not be written, and
+ *  - `<GridLayout>` gets `rows="1"`/`columns="1"` (without them the game stamps no
+ *    cells); `gutter` is left to the game's default of 5,5, and
  *    `dataCollection` is left empty for the user to fill. A grid is a non-visual
  *    control element — it gets NO `position`/`size` and NO auto-id.
  *  - `<Glyph>` gets `binding="UI_SELECT"` and a position; its size is left to the
@@ -157,19 +162,35 @@ export const DEFAULT_TEXT_COLOR_NAME = "TextDefault";
  * child's geometry (design req 4), so a default would only serialize as an ignored
  * attr. Pass the parent's tag so the factory can drop them at creation time.
  *
+ * Two more parents change the defaults, so a new node never starts as a load error:
+ *  - Under a `<Stack>` no `position` is written: the Stack places its children, and
+ *    the PromptBar's relative corner position would be refused there.
+ *  - Under a parent whose size is `auto` (pass `parentAttrs`), a Panel gets a pixel
+ *    size (100×40) rather than filling the parent: a child sized relative to an `auto`
+ *    parent can't give it a size, which the game refuses when nothing else can.
+ *
  * `id` is left UNSET here — the auto-id (`Panel1`, `Text2`, …) is assigned at
  * INSERTION time by the store's `addChildNode` action (which needs the whole tree
  * to pick a free running number), not minted in this per-node factory. The user
  * then renames it in the Properties panel (F9b). `<GridLayout>` and the root `<View>`
  * get no auto-id (see {@link nextAutoId} / {@link nodeHasId}).
  */
-export function makeChildNode(tag: GuiTag, src?: string, parentTag?: GuiTag): GuiNode {
+export function makeChildNode(
+  tag: GuiTag,
+  src?: string,
+  parentTag?: GuiTag,
+  parentAttrs?: Readonly<Record<string, string>>,
+): GuiNode {
   const node: GuiNode = { nodeId: mintNodeId(), tag, attrs: {}, children: [] };
   // A child laid out by a grid does not own its own geometry — omit defaults.
   const underGrid = parentTag === "GridLayout";
+  const parentAuto = parentAttrs ? staticAutoAxes({ ...node, attrs: parentAttrs }) : null;
+  const inAutoParent = parentAuto !== null && (parentAuto.w || parentAuto.h);
   switch (tag) {
     case "Panel":
-      node.attrs = underGrid ? {} : { position: "0,0,0,0", size: "1,1,0,0" };
+      node.attrs = underGrid
+        ? {}
+        : { position: "0,0,0,0", size: inAutoParent ? "0,0,100,40" : "1,1,0,0" };
       break;
     case "Text":
       // `color` is presentational, so it is seeded in BOTH cases; only the geometry
@@ -221,6 +242,13 @@ export function makeChildNode(tag: GuiTag, src?: string, parentTag?: GuiTag): Gu
     case "Prompt":
       node.attrs = { action: "UI_SELECT", label: "Select" };
       break;
+    case "Stack":
+      // A fixed box rather than `auto`, so a new, empty Stack is visible and can be
+      // grabbed in the preview before it has children to measure.
+      node.attrs = underGrid
+        ? { direction: "vertical", spacing: "4" }
+        : { position: "0,0,0,0", size: "0,0,200,100", direction: "vertical", spacing: "4" };
+      break;
     case "View":
       // A <View> is never created as a child (it is top-level only); guarded by
       // allowedChildTags, but keep the switch exhaustive.
@@ -231,6 +259,7 @@ export function makeChildNode(tag: GuiTag, src?: string, parentTag?: GuiTag): Gu
       return _never;
     }
   }
+  if (parentTag === "Stack") delete node.attrs.position;
   return node;
 }
 
@@ -408,7 +437,8 @@ function insertChildAt(
  * (unknown node/target, moving the root, or a cycle where the target is the node or
  * one of its descendants), returning the original root unchanged for those. The
  * element-RULE legality (allow-lists, one-grid, self-exclusion) lives in
- * {@link canMoveTo}; the store validates with that BEFORE calling this.
+ * {@link canMoveTo}; the store validates with that BEFORE calling this. A move to a
+ * different parent drops what the new parent doesn't allow ({@link adaptToParent}).
  */
 export function moveNode(
   root: GuiNode,
@@ -437,7 +467,41 @@ export function moveNode(
   if (sameParent && insertAt === from) return root;
 
   const detached = removeNode(root, nodeId);
-  return insertChildAt(detached, targetParentId, moving, insertAt);
+  const placed = sameParent ? moving : adaptToParent(moving, targetParent);
+  return insertChildAt(detached, targetParentId, placed, insertAt);
+}
+
+/**
+ * The attributes a node moving under `parent` can't keep, because the game refuses
+ * them there (`GUILoader.cpp`): a GridLayout's cell template has no placement (the
+ * grid places and sizes its cells), and a Stack's child has no margin or pivot, no
+ * relative part in its position, and only an anchor across the Stack. Dropped on the
+ * move so a drag in the tree doesn't leave a file the game won't load. The pixel part
+ * of a Stack child's position is kept (it reads as a gap and an across shift there).
+ *
+ * Dropping a size can itself leave a problem: a Text with `overflow="grow"` needs
+ * `auto` in its size, which a grid's cell template can't have. Such a move isn't
+ * patched up here; the tree's guarded dispatch (`guardedEdit.ts`) refuses it with the
+ * game's message.
+ */
+export function adaptToParent(node: GuiNode, parent: GuiNode): GuiNode {
+  const attrs = { ...node.attrs };
+  if (parent.tag === "GridLayout") {
+    for (const attr of ["size", "position", "margin", "anchor", "pivot"]) delete attrs[attr];
+  } else if (parent.tag === "Stack") {
+    delete attrs.margin;
+    delete attrs.pivot;
+    const across =
+      parent.attrs.direction === "horizontal" ? ["top", "center", "bottom"] : ["left", "center", "right"];
+    if (attrs.anchor !== undefined && !across.includes(attrs.anchor)) delete attrs.anchor;
+    if (attrs.position !== undefined && !attrs.position.includes("{")) {
+      const parts = attrs.position.split(",");
+      if (parts.length === 4) attrs.position = `0,0,${parts[2].trim()},${parts[3].trim()}`;
+    }
+  } else {
+    return node;
+  }
+  return { ...node, attrs };
 }
 
 /**

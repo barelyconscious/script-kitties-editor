@@ -19,7 +19,7 @@
  *   F7  drag                      → a pointer handler that writes Δpx back to the
  *                                   selected node's `absX`/`absY`.
  *
- * The geometry math ({@link computeBoxGeometry}) and selection semantics
+ * The geometry math ({@link layoutBox} in `lib/guiLayoutCss.ts`) and selection semantics
  * ({@link nearestNodeId}, {@link isNodeSelected}) are pure and live in
  * `lib/guiGeometry.ts` / `lib/guiSelection.ts`; this component is the thin React
  * shell that wires them to the DOM.
@@ -36,7 +36,15 @@
  * @see design/xgui_ta.md — "F5a/F5b — nested z-order model"
  */
 
-import { type CSSProperties, memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useSprite } from "../../components/Sprite";
 import {
   colorCodeToCss,
@@ -57,7 +65,6 @@ import {
   srcBasename,
 } from "../../lib/guiComponentMount";
 import {
-  computeBoxGeometry,
   dragStartDecision,
   STAGE_HEIGHT,
   STAGE_WIDTH,
@@ -82,10 +89,18 @@ import {
   parseGutter,
 } from "../../lib/guiGridGeometry";
 import { stampGrid } from "../../lib/guiGridStamp";
+import {
+  autoTextHeightAdjust,
+  type Insets,
+  layoutBox,
+  type ParentLayout,
+  ROOT_LAYOUT,
+} from "../../lib/guiLayoutCss";
 import type { GuiNode } from "../../lib/guiNode";
 import { isNodeSelected, NODE_ID_ATTR } from "../../lib/guiSelection";
 import {
   pickHoverTarget,
+  placeTooltip,
   type StageRect,
   screenRectToStageRect,
 } from "../../lib/guiTooltipPlacement";
@@ -111,7 +126,8 @@ function isVisualTag(tag: GuiNode["tag"]): boolean {
     tag === "Text" ||
     tag === "Component" ||
     tag === "Glyph" ||
-    tag === "PromptBar"
+    tag === "PromptBar" ||
+    tag === "Stack"
   );
 }
 
@@ -346,6 +362,11 @@ type GuiBoxProps = {
    */
   ancestry: ReadonlySet<string>;
   /**
+   * How the parent lays out its children (`lib/guiLayoutCss.ts`): absolutely within
+   * its content box, as a Stack's flex item, or in an `auto` container's grid.
+   */
+  parentLayout: ParentLayout;
+  /**
    * When this box is a GRID CELL, the geometry the GridLayout assigns it (overriding
    * the template's own `position`/`size`, which are ignored — design req 4/5). The
    * raw `position`/`size` comma strings from {@link cellGeometry}. Omitted for an
@@ -383,6 +404,7 @@ function renderChildren(
   parentKey: BoxKey,
   zOrder: ZOrderMap,
   ancestry: ReadonlySet<string>,
+  parentLayout: ParentLayout,
 ) {
   return children
     .filter((child) => child.tag === "GridLayout" || isVisualTag(child.tag))
@@ -399,6 +421,7 @@ function renderChildren(
           parentKey={parentKey}
           zOrder={zOrder}
           ancestry={ancestry}
+          inset={parentLayout.kind === "stack" ? NO_INSET : parentLayout.pad}
         />
       ) : (
         <GuiBox
@@ -410,10 +433,14 @@ function renderChildren(
           boxKey={makeBoxKey(parentKey, child.nodeId)}
           zOrder={zOrder}
           ancestry={ancestry}
+          parentLayout={parentLayout}
         />
       ),
     );
 }
+
+/** No padding, for a grid whose parent's content box is the whole box. */
+const NO_INSET: Insets = [0, 0, 0, 0];
 
 /**
  * One rendered box plus its children. `position: absolute` inside its parent's
@@ -433,6 +460,7 @@ const GuiBox = memo(function GuiBox({
   boxKey,
   zOrder,
   ancestry,
+  parentLayout,
   geometryOverride,
   componentRootOverride,
   suppressNodeId,
@@ -471,11 +499,10 @@ const GuiBox = memo(function GuiBox({
   // `visible="false"` (literal or bound) hides the box; any other value shows it.
   if (attrs.visible?.trim().toLowerCase() === "false") return null;
 
-  // A grid cell's geometry is owned by the GridLayout (the template's own
-  // position/size are ignored — design req 4/5); an ordinary box reads its own attrs.
-  const geometry = geometryOverride
-    ? computeBoxGeometry(geometryOverride.position, geometryOverride.size)
-    : computeBoxGeometry(attrs.position, attrs.size);
+  // Where the box sits and how it lays out its children (lib/guiLayoutCss.ts). A grid
+  // cell's geometry is owned by the GridLayout (the template's own position/size are
+  // ignored — design req 4/5); an ordinary box reads its own attrs.
+  const layout = layoutBox(node.tag, attrs, parentLayout, geometryOverride);
   const selected = isNodeSelected(node.nodeId, selectedNodeId);
 
   // A prompt bar paints its background and border on the shrunk backing
@@ -495,8 +522,19 @@ const GuiBox = memo(function GuiBox({
   // intentional per-box stacking context supersedes the old "no z-index on
   // wrappers" rule: nesting the contexts is exactly the desired grouping.)
   const zIndex = zOrder.get(boxKey);
+  // Waiting-for-binding affordance: any attribute that didn't fully resolve (an
+  // unbound {token}, a dangling palette name) styles the box distinctly so it
+  // reads as "binding waiting for data," not broken — consistent across the
+  // preview. Drawn with outline/dashed border + dimming, all stacking-safe.
+  const waiting = unresolved.size > 0;
   const textColor = isText ? colorCodeToCss(attrs.color ?? DEFAULT_TEXT_COLOR) : undefined;
-  const fontSize = isText ? Number(attrs.fontSize) : Number.NaN;
+  // A Text with no (or no usable) fontSize draws at the game's default, Small.
+  const authoredFontSize = Number(attrs.fontSize);
+  const fontSize = isText
+    ? authoredFontSize > 0
+      ? authoredFontSize
+      : ENGINE_SMALL_FONT_SIZE
+    : Number.NaN;
 
   // A <Glyph> previews its key cap (lib/guiGlyph.ts). With textAlign LEFT (the
   // default) a cap wider than the box widens it rightwards, and the engine lays the
@@ -541,9 +579,18 @@ const GuiBox = memo(function GuiBox({
   // transform/opacity/filter so the highlight never warps geometry or affects the
   // box's compositing; the box already forms its own (intended) stacking context
   // via its z-index, so the highlight doesn't change the layering model.
+  // The authored border is drawn as an inset shadow, inside the box like the engine's
+  // outline, so it doesn't change where the content box and children sit (a CSS
+  // border would push absolutely placed children in by its width).
+  const borderShadow = hasBorder
+    ? `inset 0 0 0 ${borderSize && Number.isFinite(Number(borderSize)) ? Number(borderSize) : 1}px ${borderColor}`
+    : undefined;
+  const selectedShadow = selected ? "0 0 0 1px rgba(255,255,255,0.6)" : undefined;
   const style: CSSProperties = {
-    ...geometry,
-    ...(isGlyph && glyphGrowsRight ? { width: "max-content", minWidth: geometry.width } : {}),
+    ...layout.style,
+    ...(isGlyph && glyphGrowsRight
+      ? { width: "max-content", minWidth: layout.style.width }
+      : {}),
     backgroundColor,
     // Texture sprite as the box's background image — only set once the data URL
     // has loaded (undefined otherwise, so no background layer / no broken icon).
@@ -552,10 +599,6 @@ const GuiBox = memo(function GuiBox({
     backgroundSize: textureUrl ? "100% 100%" : undefined,
     backgroundRepeat: textureUrl ? "no-repeat" : undefined,
     imageRendering: textureUrl ? "pixelated" : undefined,
-    // Authored border wins over the editor hairline; otherwise the hairline shows.
-    border: hasBorder
-      ? `${borderSize && Number.isFinite(Number(borderSize)) ? Number(borderSize) : 1}px solid ${borderColor}`
-      : undefined,
     color: textColor,
     fontFamily: isText ? PREVIEW_TEXT_FONT : undefined,
     // Same BaconSans.ttf as the engine, rendered 1:1 with the authored size — the
@@ -567,20 +610,23 @@ const GuiBox = memo(function GuiBox({
     lineHeight:
       isText && Number.isFinite(fontSize) ? `${fontSize + PREVIEW_TEXT_LINE_GAP}px` : undefined,
     textAlign: isText ? cssTextAlign(attrs.textAlign) : undefined,
-    // No `overflow` key at all → defaults to `visible` → overflow paints out.
+    // No `overflow` key (unless a Text's overflow="ellipsis" clips) → `visible` →
+    // overflow paints out, as in the runtime.
     // Nested z-order: every box applies its sibling-rank z-index (a container's
     // z-index lifts its subtree as a group via the nested stacking context).
     zIndex,
-    outline: selected ? "2px solid var(--ring, #3b82f6)" : undefined,
-    outlineOffset: selected ? "-1px" : undefined,
-    boxShadow: selected ? "0 0 0 1px rgba(255,255,255,0.6)" : undefined,
+    // Selected: a solid ring. Otherwise a faint dashed hairline so empty/transparent
+    // boxes are still visible and clickable in the editor, unless the box has its
+    // own border or the waiting ring (a class) is showing. An outline, not a border,
+    // so it takes no room (a border would inset children and grow `auto` boxes).
+    outline: selected
+      ? "2px solid var(--ring, #3b82f6)"
+      : hasBorder || waiting
+        ? undefined
+        : "1px dashed rgba(255,255,255,0.1)",
+    outlineOffset: selected || (!hasBorder && !waiting) ? "-1px" : undefined,
+    boxShadow: [borderShadow, selectedShadow].filter(Boolean).join(", ") || undefined,
   };
-
-  // Waiting-for-binding affordance: any attribute that didn't fully resolve (an
-  // unbound {token}, a dangling palette name) styles the box distinctly so it
-  // reads as "binding waiting for data," not broken — consistent across the
-  // preview. Drawn with outline/dashed border + dimming, all stacking-safe.
-  const waiting = unresolved.size > 0;
 
   return (
     <div
@@ -590,16 +636,31 @@ const GuiBox = memo(function GuiBox({
       data-gui-waiting={waiting ? "" : undefined}
       className={cn(
         "select-none",
-        // A faint hairline so empty/transparent boxes are still visible and
-        // clickable in the editor.
-        hasBorder ? null : "border border-white/10 border-dashed",
         // Waiting-binding affordance — a dashed amber ring drawn with `outline` (no
         // transform/opacity, so it never warps the box or its geometry).
         waiting && "rounded-[2px] outline outline-dashed outline-1 outline-amber-400/70",
       )}
       style={style}
     >
-      {isText ? boxText(resolved) : null}
+      {isText && layout.style.height === "auto" ? (
+        // An auto-height Text ends at the last line's font height, not its full line
+        // advance (GUI::MeasureText): a block with a negative bottom margin pulls the
+        // box's height in by the difference. It carries the box's overflow styles so
+        // an ellipsis still applies to its line.
+        <span
+          style={{
+            display: "block",
+            marginBottom: `${autoTextHeightAdjust(fontSize)}px`,
+            whiteSpace: layout.style.whiteSpace,
+            overflow: layout.style.overflow,
+            textOverflow: layout.style.textOverflow,
+          }}
+        >
+          {boxText(resolved)}
+        </span>
+      ) : isText ? (
+        boxText(resolved)
+      ) : null}
       {glyphCapNode}
       {isPromptBar ? (
         <PromptBarBacking
@@ -620,9 +681,19 @@ const GuiBox = memo(function GuiBox({
           palette={palette}
           ancestry={ancestry}
           rootOverride={componentRootOverride}
+          childLayout={layout.childLayout}
         />
       ) : (
-        renderChildren(node.children, selectedNodeId, scope, palette, boxKey, zOrder, ancestry)
+        renderChildren(
+          node.children,
+          selectedNodeId,
+          scope,
+          palette,
+          boxKey,
+          zOrder,
+          ancestry,
+          layout.childLayout,
+        )
       )}
     </div>
   );
@@ -668,6 +739,8 @@ type ComponentMountProps = {
    * View's own model, so its `{$.x}` bindings read it).
    */
   rootOverride?: { item: unknown };
+  /** How the `<Component>` box lays out the mounted file's top-level elements. */
+  childLayout: ParentLayout;
 };
 
 /**
@@ -700,6 +773,7 @@ function ComponentMount({
   palette,
   ancestry,
   rootOverride,
+  childLayout,
 }: ComponentMountProps) {
   // Pure decision first: blank src / cycle are settled with no fetch.
   const decision = mountDecision(node, ancestry);
@@ -759,25 +833,36 @@ function ComponentMount({
     return <ComponentPlaceholder reason="missing" src={rawSrc} />;
   }
 
-  // ok: mount the child subtree.
+  // ok: mount the child subtree. Selection inside a mounted child is out of F6b scope
+  // (the child's nodes belong to a different file). Pass `null` so child boxes never
+  // falsely read as selected against the PARENT file's selection id, and clicks fall
+  // through to the nearest enclosing <Component> box (which IS in this file).
+  const mounted = renderChildren(
+    entry.root.children,
+    null,
+    childScope,
+    palette,
+    "",
+    childZOrder,
+    childAncestry,
+    childLayout,
+  );
+  // An `auto` <Component> measures the mounted elements, so they have to be items of
+  // its grid: `display: contents` gives the wrapper no box of its own. Otherwise the
+  // wrapper fills the Component's box and is the one stacking context for its tree.
+  if (childLayout.kind === "autoBox") {
+    return (
+      <div className="pointer-events-none" style={{ display: "contents" }}>
+        {mounted}
+      </div>
+    );
+  }
   return (
     <div
       className="pointer-events-none absolute inset-0"
       style={{ position: "absolute", zIndex: 0 }}
     >
-      {renderChildren(
-        entry.root.children,
-        // Selection inside a mounted child is out of F6b scope (the child's nodes
-        // belong to a different file). Pass `null` so child boxes never falsely
-        // read as selected against the PARENT file's selection id, and clicks fall
-        // through to the nearest enclosing <Component> box (which IS in this file).
-        null,
-        childScope,
-        palette,
-        "",
-        childZOrder,
-        childAncestry,
-      )}
+      {mounted}
     </div>
   );
 }
@@ -799,6 +884,8 @@ type GridLayoutExpansionProps = {
   parentKey: BoxKey;
   zOrder: ZOrderMap;
   ancestry: ReadonlySet<string>;
+  /** The parent's padding: the grid fills its parent's content box. */
+  inset: Insets;
 };
 
 /**
@@ -807,8 +894,8 @@ type GridLayoutExpansionProps = {
  * box and is not selectable in the preview; it fills its parent and lays its single
  * template child out into a grid (design req 2/5):
  *
- *   - `rows`/`columns` parse via {@link parseGridDimension} (default 1; an explicit
- *     `0` warns and renders nothing — no slots);
+ *   - `rows`/`columns` parse via {@link parseGridDimension} (absent or `0` renders
+ *     nothing, as in the game);
  *   - `dataCollection` resolves as a whole `{token}` (e.g. `{$.creatures}`) against
  *     the enclosing View scope;
  *   - {@link stampGrid} produces EXACTLY rows×columns descriptors (excess collection
@@ -824,8 +911,8 @@ type GridLayoutExpansionProps = {
  *   - a `<Component>` template uses the item as its FULL data root (data=/overrides
  *     ignored — locked decision Q3).
  *
- * The wrapper is `inset-0` (fills the parent content box) so the cells' relative
- * geometry resolves against the parent box, exactly as if the grid occupied it.
+ * The wrapper fills the parent's content box (its box less its padding) so the cells'
+ * relative geometry resolves against it, exactly as if the grid occupied it.
  */
 const GridLayoutExpansion = memo(function GridLayoutExpansion({
   node,
@@ -834,6 +921,7 @@ const GridLayoutExpansion = memo(function GridLayoutExpansion({
   parentKey,
   zOrder,
   ancestry,
+  inset,
 }: GridLayoutExpansionProps) {
   // The template is the GridLayout's single child (parse guarantees ≤ 1, of a
   // Panel/Text/Component tag). A grid with no child yet (mid-authoring) renders nothing.
@@ -842,13 +930,9 @@ const GridLayoutExpansion = memo(function GridLayoutExpansion({
   const rowsDim = parseGridDimension(node.attrs.rows);
   const colsDim = parseGridDimension(node.attrs.columns);
 
-  // An explicit `0` rows/columns: warn once and render no slots (locked decision).
-  if (rowsDim.kind === "empty" || colsDim.kind === "empty") {
-    console.warn(
-      `<GridLayout> has ${rowsDim.kind === "empty" ? "rows" : "columns"}="0" — rendering no cells.`,
-    );
-    return null;
-  }
+  // No rows or no columns (0, absent, or a value the game refuses): the game stamps
+  // no cells, so neither does the preview.
+  if (rowsDim.kind === "empty" || colsDim.kind === "empty") return null;
   if (template === undefined) return null;
 
   const rows = rowsDim.value;
@@ -877,7 +961,10 @@ const GridLayoutExpansion = memo(function GridLayoutExpansion({
     // The grid fills the parent's content box (inset-0) so cell relative geometry
     // resolves against the parent. `pointer-events-none` makes every cell click/drag
     // fall through to the parent box — cells are not individually selectable.
-    <div className="pointer-events-none absolute inset-0">
+    <div
+      className="pointer-events-none absolute"
+      style={{ inset: `${inset[1]}px ${inset[2]}px ${inset[3]}px ${inset[0]}px` }}
+    >
       {stamps.map((stamp) => {
         const geometry = cellGeometryFixed(stamp.index, columns, cellSize, gutter.x, gutter.y);
         // Each cell binds the item as a composite scope OVER the View frame, so a
@@ -902,6 +989,7 @@ const GridLayoutExpansion = memo(function GridLayoutExpansion({
             boxKey={makeBoxKey(parentKey, `${template.nodeId}#${stamp.index}`)}
             zOrder={zOrder}
             ancestry={ancestry}
+            parentLayout={ROOT_LAYOUT}
             geometryOverride={{ position: geometry.position, size: geometry.size }}
             componentRootOverride={isComponentTemplate ? { item: stamp.item } : undefined}
             suppressNodeId
@@ -931,16 +1019,12 @@ type TooltipCardProps = {
  * it can never steal hover from its provider — structurally no flicker loop), and above
  * everything (a large z-index in the stage's root stacking context).
  *
- * ANCHORING (task 516, engine ground truth — worlds-cpp GUILoader.cpp:370): the engine
- * parents the loaded tooltip subtree to the PROVIDER element, so the tooltip's geometry
- * resolves against the HOVERED ELEMENT'S RECT and its placement is authored entirely by
- * the tooltip component. So the overlay's frame is the provider's stage rect VERBATIM
- * (its `x`/`y`/`width`/`height`), and the mounted tooltip tree renders inside it exactly
- * as if it were the provider's own box — a child at `position="1,1,0,0"` lands at the
- * provider's bottom-right corner. There is NO editor-side placement (no gap / flip /
- * clamp / default card size); the design-doc stage-7 placement policy is FUTURE engine
- * work, deliberately not simulated (the old `placeTooltip`/`tooltipSizeFromRoot` helpers
- * were removed with it).
+ * SIZE AND PLACEMENT (worlds-cpp `GUI::PlaceShownTooltip`, steps 3 and 2a): the game
+ * sizes a tooltip to its file's top-level elements (`auto` both ways, with the whole
+ * canvas as their room) and places it beside its owner with `PlaceTooltip`. The card is
+ * an `auto` box here too (an `autoBox` grid capped at the stage), rendered hidden
+ * first, measured, then moved to {@link placeTooltip}'s spot. Elements sized relative to
+ * the tooltip fill that size and don't add to it.
  *
  * It resolves `src` through the SAME {@link useComponent} cache and renders the
  * component tree via the SAME child-render path a nested `<Component>` uses
@@ -965,40 +1049,60 @@ function TooltipCard({ src, data, anchor, palette }: TooltipCardProps) {
     [basename],
   );
 
+  // Measure the rendered card, then place it beside its owner. Null until measured,
+  // while the card renders hidden at the stage origin.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when what's shown changes (the tree, its data or its owner)
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    // offsetWidth/Height are layout sizes, unaffected by the stage's zoom transform.
+    setAt(placeTooltip(anchor, el.offsetWidth, el.offsetHeight, STAGE_WIDTH, STAGE_HEIGHT));
+  }, [root, data, anchor]);
+
   // In flight — render nothing (no placeholder flash), same posture as ComponentMount.
   if (entry.status === "loading") return null;
 
-  // The overlay frame IS the provider's stage rect (position AND size) — the tooltip
-  // subtree renders inside it exactly as if it were the provider's own box.
-  const wrapperStyle: CSSProperties = {
-    position: "absolute",
-    left: `${anchor.x}px`,
-    top: `${anchor.y}px`,
-    width: `${anchor.width}px`,
-    height: `${anchor.height}px`,
-    pointerEvents: "none",
-    zIndex: TOOLTIP_Z,
-  };
-
-  // Blank/unresolvable ref → the shared missing placeholder, at the card's box.
+  // Blank/unresolvable ref → the shared missing placeholder, over the owner's box.
   if (basename === "" || entry.status !== "ok") {
     return (
-      <div style={wrapperStyle}>
+      <div
+        style={{
+          position: "absolute",
+          left: `${anchor.x}px`,
+          top: `${anchor.y}px`,
+          width: `${anchor.width}px`,
+          height: `${anchor.height}px`,
+          pointerEvents: "none",
+          zIndex: TOOLTIP_Z,
+        }}
+      >
         <ComponentPlaceholder reason="missing" src={src} />
       </div>
     );
   }
 
-  // ok: mount the tooltip tree. The inner wrapper is inset-0 so the card's child boxes
-  // position against the card box (exactly the ComponentMount child-mount shape).
+  // ok: mount the tooltip tree in an `auto` box whose room is the stage.
+  const cardStyle: CSSProperties = {
+    position: "absolute",
+    left: `${at?.x ?? 0}px`,
+    top: `${at?.y ?? 0}px`,
+    width: "max-content",
+    maxWidth: `${STAGE_WIDTH}px`,
+    display: "grid",
+    gridTemplateColumns: "auto",
+    gridTemplateRows: "auto",
+    visibility: at ? undefined : "hidden",
+    pointerEvents: "none",
+    zIndex: TOOLTIP_Z,
+  };
   return (
-    <div style={wrapperStyle}>
-      <div
-        className="pointer-events-none absolute inset-0"
-        style={{ position: "absolute", zIndex: 0 }}
-      >
-        {renderChildren(entry.root.children, null, scope, palette, "", zOrder, ancestry)}
-      </div>
+    <div ref={cardRef} style={cardStyle}>
+      {renderChildren(entry.root.children, null, scope, palette, "", zOrder, ancestry, {
+        kind: "autoBox",
+        pad: NO_INSET,
+      })}
     </div>
   );
 }
@@ -1202,7 +1306,17 @@ export function GuiPreview({
   // tree still re-renders when it genuinely changes (an edit replaces `root`, a
   // selection flips `selectedNodeId`, the model/palette change).
   const content = useMemo(
-    () => renderChildren(root.children, selectedNodeId, scope, palette, "", zOrder, EMPTY_ANCESTRY),
+    () =>
+      renderChildren(
+        root.children,
+        selectedNodeId,
+        scope,
+        palette,
+        "",
+        zOrder,
+        EMPTY_ANCESTRY,
+        ROOT_LAYOUT,
+      ),
     [root.children, selectedNodeId, scope, palette, zOrder],
   );
   // The DOM half of the back-reference: walk outward from the click target to

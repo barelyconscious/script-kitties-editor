@@ -2013,7 +2013,7 @@ const gameTypes = (): ApiItem[] => [
   {
     name: "Area",
     type: "object",
-    documentation: "A world or battle area. Obtained via GetArea() or BattleState.battlemap.",
+    documentation: "A world or battle area. Obtained via BattleState.battlemap.",
     members: [
       { name: "biome", type: "property", documentation: "The biome of the area.", detail: "Biome" },
       { name: "level", type: "property", documentation: "The level of the area.", detail: "int" },
@@ -3234,14 +3234,6 @@ const globals = (): ApiItem[] => [
     returns: { type: "Party" },
     insertText: "local ${1:party} = GetParty()",
     detail: "Party",
-  },
-  {
-    name: "GetArea",
-    type: "function",
-    documentation: "Returns the current world area.",
-    returns: { type: "Area" },
-    insertText: "local ${1:area} = GetArea()",
-    detail: "Area",
   },
   {
     name: "GetStore",

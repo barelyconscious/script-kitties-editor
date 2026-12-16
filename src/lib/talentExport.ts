@@ -30,7 +30,7 @@ export const TALENT_EXPORT_VERSION = 1;
 export type ExportCondition = {
   kind: string;
   value?: string[] | number;
-  subject?: string;
+  subject: string;
 };
 
 export type ExportModifier = {
@@ -98,7 +98,7 @@ function exportCondition(c: TalentCondition): ExportCondition {
   return {
     kind: c.kind,
     ...(c.value !== null ? { value: Array.isArray(c.value) ? [...c.value] : c.value } : {}),
-    ...(c.subject ? { subject: c.subject } : {}),
+    subject: c.subject,
   };
 }
 
@@ -148,7 +148,9 @@ export function modifierProblems(m: TalentModifier, enums: TalentEnums): string[
       out.push(`${where}: ${c.kind} is not a Cond`);
       continue;
     }
-    if (c.subject && !has("condSubjects", c.subject))
+    // The game has no default subject (DEC-55): it rejects the whole modifier.
+    if (!c.subject) out.push(`${where} has no subject (CASTER or TARGET)`);
+    else if (!has("condSubjects", c.subject))
       out.push(`${where}: ${c.subject} is not a Subject`);
     const k = condValueKind(c.kind);
     if (!k) {
@@ -318,7 +320,7 @@ export function validateTalentFile(raw: unknown): string[] {
           typeof v === "number" ||
           (Array.isArray(v) && v.every((x) => typeof x === "string"));
         if (!okValue) out.push(`${cw} value`);
-        if (c.subject !== undefined && typeof c.subject !== "string") out.push(`${cw} subject`);
+        if (typeof c.subject !== "string") out.push(`${cw} has no subject`);
       }
     }
   };

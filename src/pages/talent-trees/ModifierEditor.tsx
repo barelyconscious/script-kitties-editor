@@ -290,7 +290,7 @@ function ConditionForm({
         <NoneableSelect
           value={value as string}
           options={subjects}
-          noneLabel="Default"
+          noneLabel="Pick a subject"
           onChange={(v) => setValue(v)}
         />
       ),
@@ -347,12 +347,21 @@ function ConditionForm({
   }
 
   return (
-    <EntityFieldsForm<TalentCondition>
-      fill
-      idPrefix={idPrefix}
-      fields={fields}
-      value={condition}
-      onChange={onChange}
-    />
+    <>
+      <EntityFieldsForm<TalentCondition>
+        fill
+        idPrefix={idPrefix}
+        fields={fields}
+        value={condition}
+        onChange={onChange}
+      />
+      {/* The game has no default subject (DEC-55), and export refuses a
+          condition without one. */}
+      {!condition.subject && (
+        <p className="text-destructive text-xs">
+          Subject is required: whose state the condition reads (CASTER or TARGET).
+        </p>
+      )}
+    </>
   );
 }

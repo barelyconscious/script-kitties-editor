@@ -39,7 +39,7 @@ const opportunist: TalentModifier = {
   value: 0.2,
   stat: "",
   conditions: [
-    { kind: "DISCIPLINE", subject: "", value: ["ROGUE"] },
+    { kind: "DISCIPLINE", subject: "CASTER", value: ["ROGUE"] },
     { kind: "HEALTH_BELOW", subject: "TARGET", value: 0.5 },
   ],
 };
@@ -175,21 +175,25 @@ describe("modifierProblems", () => {
     expect(p({ stat: "" })).toContain("CREATURE_STAT has no stat");
     expect(p({ stat: "MANA" })[0]).toMatch(/not a Stats/);
     expect(p({ scale: "MORE", value: -1.5 })[0]).toMatch(/below -1/);
-    expect(p({ conditions: [{ kind: "IN_STEALTH", subject: "", value: null }] })[0]).toMatch(
+    expect(p({ conditions: [{ kind: "IN_STEALTH", subject: "CASTER", value: null }] })[0]).toMatch(
       /not a Cond/,
     );
-    expect(p({ conditions: [{ kind: "DISCIPLINE", subject: "", value: [] }] })[0]).toMatch(
+    expect(p({ conditions: [{ kind: "DISCIPLINE", subject: "CASTER", value: [] }] })[0]).toMatch(
       /no values/,
     );
-    expect(p({ conditions: [{ kind: "DISCIPLINE", subject: "", value: ["BARD"] }] })[0]).toMatch(
+    expect(p({ conditions: [{ kind: "DISCIPLINE", subject: "CASTER", value: ["BARD"] }] })[0]).toMatch(
       /BARD is not a valid DISCIPLINE value/,
     );
-    expect(p({ conditions: [{ kind: "CHANCE", subject: "", value: 1.5 }] })[0]).toMatch(
+    expect(p({ conditions: [{ kind: "CHANCE", subject: "CASTER", value: 1.5 }] })[0]).toMatch(
       /between 0 and 1/,
     );
     expect(p({ conditions: [{ kind: "CHANCE", subject: "SELF", value: 0.5 }] })[0]).toMatch(
       /not a Subject/,
     );
+    // DEC-55: the game has no default subject and rejects the modifier.
+    expect(p({ conditions: [{ kind: "HEALTH_BELOW", subject: "", value: 0.5 }] })).toEqual([
+      "CREATURE_STAT condition 1 has no subject (CASTER or TARGET)",
+    ]);
   });
 
   it("allows switch flags without a scale", () => {
@@ -239,7 +243,7 @@ describe("buildTalentExport", () => {
                 scale: "INCREASED",
                 value: 0.2,
                 conditions: [
-                  { kind: "DISCIPLINE", value: ["ROGUE"] },
+                  { kind: "DISCIPLINE", value: ["ROGUE"], subject: "CASTER" },
                   { kind: "HEALTH_BELOW", value: 0.5, subject: "TARGET" },
                 ],
               },
@@ -307,6 +311,21 @@ describe("buildTalentExport", () => {
     expect(r.problems.every((p) => p.nodeId === "n3" && p.nodeName === "Bulwark")).toBe(true);
   });
 
+  it("refuses a condition without a subject", () => {
+    const { doc, id } = sampleDoc();
+    const next = updateTree(doc, id, (t) =>
+      patchNodes(t, ["n1"], {
+        modifiers: [
+          { ...lessDamageTaken, conditions: [{ kind: "ELEMENT", subject: "", value: ["FIRE"] }] },
+        ],
+      }),
+    );
+    const r = buildTalentExport(next, id, enums);
+    expect(r.problems.map((p) => [p.nodeId, p.message])).toEqual([
+      ["n1", "DAMAGE_TAKEN condition 1 has no subject (CASTER or TARGET)"],
+    ]);
+  });
+
   it("expands placed clusters into path-qualified ids", () => {
     const { doc, id } = sampleDoc();
     const c = createTree(doc, "Cluster", "cluster");
@@ -342,7 +361,12 @@ describe("validateTalentFile", () => {
           description: "",
           x: 0,
           y: 0,
-          outgoing: { modifiers: [{ scale: "FLAT" }, { mod: "DAMAGE_DONE", conditions: [{}] }] },
+          outgoing: {
+            modifiers: [
+              { scale: "FLAT" },
+              { mod: "DAMAGE_DONE", conditions: [{}, { kind: "ELEMENT", value: ["FIRE"] }] },
+            ],
+          },
         },
       ],
       edges: [["a", "zzz"], ["a"]],
@@ -355,6 +379,7 @@ describe("validateTalentFile", () => {
       "nodes[1] start",
       "nodes[2].outgoing.modifiers[0] has no mod",
       "nodes[2].outgoing.modifiers[1].conditions[0] has no kind",
+      "nodes[2].outgoing.modifiers[1].conditions[1] has no subject",
       "edges[0] names unknown node zzz",
       "edges[1] is not a pair of ids",
     ]);
@@ -403,7 +428,7 @@ describe("flag changes", () => {
 describe("tag conditions", () => {
   const tagMod = (kind: string, value: string[]): TalentModifier => ({
     ...lessDamageTaken,
-    conditions: [{ kind, subject: "", value }],
+    conditions: [{ kind, subject: "CASTER", value }],
   });
 
   it("normalize free tags without mangling a colon", () => {
@@ -476,7 +501,7 @@ describe("every block and condition value shape", () => {
             scale: "FLAT",
             value: -1,
             stat: "",
-            conditions: [{ kind: "ABILITY_TAG", subject: "", value: ["CONTACT", "MOVES_CASTER"] }],
+            conditions: [{ kind: "ABILITY_TAG", subject: "CASTER", value: ["CONTACT", "MOVES_CASTER"] }],
           },
           {
             mod: "CREATURE_STAT",
@@ -491,12 +516,12 @@ describe("every block and condition value shape", () => {
             value: 0.2,
             stat: "",
             conditions: [
-              { kind: "DISCIPLINE", subject: "", value: ["ROGUE", "TRICKSTER"] },
-              { kind: "ELEMENT", subject: "", value: ["FIRE"] },
-              { kind: "TARGET_RELATION", subject: "", value: ["ENEMY"] },
-              { kind: "TRIGGER", subject: "", value: ["HIT", "PROC"] },
-              { kind: "DISTANCE_AT_LEAST", subject: "", value: 3 },
-              { kind: "CHANCE", subject: "", value: 0.25 },
+              { kind: "DISCIPLINE", subject: "CASTER", value: ["ROGUE", "TRICKSTER"] },
+              { kind: "ELEMENT", subject: "CASTER", value: ["FIRE"] },
+              { kind: "TARGET_RELATION", subject: "TARGET", value: ["ENEMY"] },
+              { kind: "TRIGGER", subject: "CASTER", value: ["HIT", "PROC"] },
+              { kind: "DISTANCE_AT_LEAST", subject: "TARGET", value: 3 },
+              { kind: "CHANCE", subject: "CASTER", value: 0.25 },
             ],
           },
         ],
@@ -512,7 +537,7 @@ describe("every block and condition value shape", () => {
             conditions: [
               { kind: "HAS_EFFECT", subject: "TARGET", value: ["chill"] },
               { kind: "HAS_EFFECT_TAG", subject: "CASTER", value: ["HARMFUL"] },
-              { kind: "HEALTH_BELOW", subject: "", value: 0.5 },
+              { kind: "HEALTH_BELOW", subject: "TARGET", value: 0.5 },
             ],
           },
           {
@@ -543,7 +568,7 @@ describe("every block and condition value shape", () => {
             mod: "ABILITY_AP_COST",
             scale: "FLAT",
             value: -1,
-            conditions: [{ kind: "ABILITY_TAG", value: ["CONTACT", "MOVES_CASTER"] }],
+            conditions: [{ kind: "ABILITY_TAG", value: ["CONTACT", "MOVES_CASTER"], subject: "CASTER" }],
           },
           {
             mod: "CREATURE_STAT",
@@ -560,12 +585,12 @@ describe("every block and condition value shape", () => {
               scale: "INCREASED",
               value: 0.2,
               conditions: [
-                { kind: "DISCIPLINE", value: ["ROGUE", "TRICKSTER"] },
-                { kind: "ELEMENT", value: ["FIRE"] },
-                { kind: "TARGET_RELATION", value: ["ENEMY"] },
-                { kind: "TRIGGER", value: ["HIT", "PROC"] },
-                { kind: "DISTANCE_AT_LEAST", value: 3 },
-                { kind: "CHANCE", value: 0.25 },
+                { kind: "DISCIPLINE", value: ["ROGUE", "TRICKSTER"], subject: "CASTER" },
+                { kind: "ELEMENT", value: ["FIRE"], subject: "CASTER" },
+                { kind: "TARGET_RELATION", value: ["ENEMY"], subject: "TARGET" },
+                { kind: "TRIGGER", value: ["HIT", "PROC"], subject: "CASTER" },
+                { kind: "DISTANCE_AT_LEAST", value: 3, subject: "TARGET" },
+                { kind: "CHANCE", value: 0.25, subject: "CASTER" },
               ],
             },
           ],
@@ -589,7 +614,7 @@ describe("every block and condition value shape", () => {
               conditions: [
                 { kind: "HAS_EFFECT", value: ["chill"], subject: "TARGET" },
                 { kind: "HAS_EFFECT_TAG", value: ["HARMFUL"], subject: "CASTER" },
-                { kind: "HEALTH_BELOW", value: 0.5 },
+                { kind: "HEALTH_BELOW", value: 0.5, subject: "TARGET" },
               ],
             },
           ],

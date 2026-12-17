@@ -196,21 +196,9 @@ describe("modal lint (rule 7)", () => {
     "True",
     "FALSE",
     "Yes",
-  ])("accepts the clean literal boolean %s", (value) => {
+  ])("leaves the literal %s to the load check (no advisory lint)", (value) => {
+    // Anything but true/false is a load error since step 2a (the validator's).
     expect(lint(node("Panel", { modal: value }))).toEqual([]);
-  });
-
-  it("warns on a non-boolean literal, reporting the engine's truthy reading", () => {
-    const lints = lint(node("Panel", { modal: "yep" }));
-    const warn = find(lints, "modal", "warning");
-    expect(warn).toBeDefined();
-    expect(warn?.message).toContain("truthy");
-  });
-
-  it("warns that 'on' reads FALSY (engine-accurate: 'o' is not a truthy first char)", () => {
-    const lints = lint(node("Panel", { modal: "on" }));
-    const warn = find(lints, "modal", "warning");
-    expect(warn?.message).toContain("falsy");
   });
 
   it("ignores a missing or empty modal", () => {
@@ -304,159 +292,47 @@ describe("lintTree — grid context threading", () => {
   });
 });
 
-describe("grid template geometry lint (rule 9)", () => {
-  it("warns on size authored on a grid template child, pointing at cellSize", () => {
-    const lints = lint(node("Panel", { size: "0,0,64,64" }), EMPTY_CTX, true, true);
-    const warn = find(lints, "size", "warning");
-    expect(warn).toBeDefined();
-    expect(warn?.message).toContain("cellSize");
-  });
-
-  it("warns on position authored on a grid template child", () => {
-    expect(
-      find(
-        lint(node("Panel", { position: "0,0,0,0" }), EMPTY_CTX, true, true),
-        "position",
-        "warning",
-      ),
-    ).toBeDefined();
-  });
-
-  it("fires on PRESENCE (empty-string value still dead)", () => {
-    expect(
-      find(lint(node("Panel", { size: "" }), EMPTY_CTX, true, true), "size", "warning"),
-    ).toBeDefined();
-  });
-
-  it("does NOT warn on a NON-template node inside the grid subtree (descendant lays out normally)", () => {
-    // insideGrid true, isGridTemplate false: a Text nested inside the template Panel.
-    expect(
-      find(lint(node("Text", { size: "0.5,0,0,0" }), EMPTY_CTX, true, false), "size", "warning"),
-    ).toBeUndefined();
-  });
-
-  it("does NOT warn on geometry outside any grid", () => {
-    expect(find(lint(node("Panel", { size: "0,0,10,10" })), "size", "warning")).toBeUndefined();
-  });
-
-  it("lintTree fires on the DIRECT grid child but not its descendant", () => {
-    const inner = node("Text", { size: "0.5,0,0,0", text: "hi" });
-    const template = node("Panel", { size: "0,0,64,64" }, [inner]);
-    const grid = node("GridLayout", { dataCollection: "{$.items}" }, [template]);
-    const root = node("View", { id: "view" }, [grid]);
-    const map = lintTree(root, EMPTY_CTX);
-    expect(
-      map.get(template.nodeId)?.some((l) => l.attr === "size" && l.severity === "warning"),
-    ).toBe(true);
-    // The nested Text's size is live geometry within the cell — no rule-9 warning.
-    expect(map.get(inner.nodeId)?.some((l) => l.attr === "size")).not.toBe(true);
-  });
-});
-
-describe("grid structure literal-only lint (rule 10)", () => {
-  it.each([
-    "rows",
-    "columns",
-    "gutter",
-    "cellSize",
-  ])("flags a {token} in %s as an ERROR", (attr) => {
-    const lints = lint(node("GridLayout", { [attr]: "{n}" }));
-    const err = find(lints, attr, "error");
-    expect(err).toBeDefined();
-    expect(err?.message).toContain("stamped at load");
-  });
-
-  it.each(["{", "}", "a{b}", "{$.rows}"])("fires on a brace anywhere (%s)", (value) => {
-    expect(find(lint(node("GridLayout", { rows: value })), "rows", "error")).toBeDefined();
-  });
-
-  it("does NOT flag dataCollection — it IS grammar (a scope path)", () => {
-    const lints = lint(node("GridLayout", { dataCollection: "{$.items}" }));
-    expect(find(lints, "dataCollection", "error")).toBeUndefined();
-  });
-
-  it.each([
-    ["rows", "3"],
-    ["columns", "4"],
-    ["gutter", "8,8"],
-    ["cellSize", "64,64"],
-  ])("does NOT fire on a literal %s value", (attr, value) => {
-    expect(find(lint(node("GridLayout", { [attr]: value })), attr, "error")).toBeUndefined();
-  });
-
-  it("ignores an empty/absent structural attr", () => {
-    expect(find(lint(node("GridLayout", { rows: "" })), "rows", "error")).toBeUndefined();
-    expect(
-      find(lint(node("GridLayout", { dataCollection: "{$.x}" })), "cellSize", "error"),
-    ).toBeUndefined();
-  });
-
-  it("only fires on a GridLayout element, not other tags", () => {
-    // A `cellSize` attr on a non-grid node isn't structural — no rule-10 error.
-    expect(find(lint(node("Panel", { cellSize: "{w}" })), "cellSize", "error")).toBeUndefined();
-  });
-});
-
-describe("short cellSize lint (rule 11)", () => {
-  it("warns on a 2-field numeric value with a did-you-mean full UDim2", () => {
-    // cellSize is a full UDim2; "64,64" reads as rel fields (a 6400% cell), not 64px.
-    const warn = find(lint(node("GridLayout", { cellSize: "64,64" })), "cellSize", "warning");
-    expect(warn).toBeDefined();
-    expect(warn?.message).toContain("UDim2");
-    expect(warn?.message).toContain('did you mean "0,0,64,64"');
-  });
-
-  it("pulls the actual fields into the did-you-mean suggestion", () => {
-    const warn = find(lint(node("GridLayout", { cellSize: " 32 , 96 " })), "cellSize", "warning");
-    expect(warn?.message).toContain('did you mean "0,0,32,96"');
-  });
-
-  it.each([
-    "64",
-    ",48",
-    "abc,5",
-    "64,64,64", // three fields
-  ])("warns generically on another short/malformed value (%s)", (value) => {
-    const warn = find(lint(node("GridLayout", { cellSize: value })), "cellSize", "warning");
-    expect(warn).toBeDefined();
-    expect(warn?.message).toContain("four comma fields");
-    expect(warn?.message).not.toContain("did you mean");
-  });
-
-  it("does NOT fire on a well-formed four-field UDim2 (incl. blanks → 0)", () => {
-    expect(
-      find(lint(node("GridLayout", { cellSize: "0,0,64,64" })), "cellSize", "warning"),
-    ).toBeUndefined();
-    expect(
-      find(lint(node("GridLayout", { cellSize: "0.25,0.25,0,0" })), "cellSize", "warning"),
-    ).toBeUndefined();
-    // Blank fields are well-formed (parseUDim2 reads them as 0) — four fields, no warning.
-    expect(
-      find(lint(node("GridLayout", { cellSize: "0,0,,64" })), "cellSize", "warning"),
-    ).toBeUndefined();
-  });
-
-  it("does NOT fire when cellSize is absent or empty", () => {
-    expect(find(lint(node("GridLayout", { rows: "2" })), "cellSize", "warning")).toBeUndefined();
-    expect(find(lint(node("GridLayout", { cellSize: "" })), "cellSize", "warning")).toBeUndefined();
-  });
-
-  it("does NOT double-fire with rule 10 on a token value (rule 10 errors; rule 11 stays silent)", () => {
-    const lints = lint(node("GridLayout", { cellSize: "{w},{h}" }));
-    expect(find(lints, "cellSize", "error")).toBeDefined();
-    // No rule-11 "four comma fields" warning on a value rule 10 already errored on. (A
-    // separate bare-token warning may still fire — that's rule 8, not this rule.)
-    const shortWarn = lints.find(
-      (l) =>
-        l.attr === "cellSize" &&
-        l.severity === "warning" &&
-        l.message.includes("four comma fields"),
+describe("load problems in lintTree (lib/guiValidate.ts)", () => {
+  // Rules 9–11 (grid template geometry, grid structure tokens, short cellSize), 13
+  // (navigation wrap) and 14 (binding names) became load errors in step 2a, so the
+  // validator reports them and lintTree carries them as errors.
+  const loadErrors = (child: GuiNode) =>
+    (lintTree(node("View", { id: "view" }, [child]), EMPTY_CTX).get(child.nodeId) ?? []).filter(
+      (l) => l.severity === "error",
     );
-    expect(shortWarn).toBeUndefined();
+
+  it("errors on placement on a grid's cell template", () => {
+    const template = node("Panel", { id: "cell", size: "0,0,64,64" });
+    const grid = node("GridLayout", { rows: "1", columns: "1" }, [template]);
+    const lints = lintTree(node("View", { id: "view" }, [grid]), EMPTY_CTX);
+    expect(lints.get(template.nodeId)?.[0]?.attr).toBe("size");
   });
 
-  it("only fires on a GridLayout element, not other tags", () => {
-    expect(find(lint(node("Panel", { cellSize: "64,64" })), "cellSize", "warning")).toBeUndefined();
+  it.each([
+    ["rows", "{$.rows}"],
+    ["columns", "2.5"],
+    ["gutter", "{$.g},4"],
+    ["cellSize", "64,64"],
+  ])("errors on a GridLayout %s of %s", (attr, value) => {
+    const grid = node("GridLayout", { rows: "1", columns: "1", [attr]: value }, [
+      node("Panel", { id: "cell" }),
+    ]);
+    expect(loadErrors(grid).map((l) => l.attr)).toContain(attr);
+  });
+
+  it("errors on a navigation wrap or literal boolean the game refuses", () => {
+    expect(loadErrors(node("Panel", { id: "p", wrap: "rows" })).map((l) => l.attr)).toEqual([
+      "wrap",
+    ]);
+    expect(loadErrors(node("Panel", { id: "p", modal: "yes" })).map((l) => l.attr)).toEqual([
+      "modal",
+    ]);
+  });
+
+  it("errors on an unknown glyph binding", () => {
+    expect(loadErrors(node("Glyph", { id: "g", binding: "UI_SELCT" })).map((l) => l.attr)).toEqual([
+      "binding",
+    ]);
   });
 });
 
@@ -527,7 +403,7 @@ describe("literal boolean lints (rule 7, step 3 attributes)", () => {
   });
 });
 
-describe("navigation lints (rules 12 + 13)", () => {
+describe("navigation lints (rule 12)", () => {
   it.each([
     "navUp",
     "navDown",
@@ -543,26 +419,9 @@ describe("navigation lints (rules 12 + 13)", () => {
     expect(lint(node("Panel", { returnFocusTo: "container", wrap: "both" }))).toEqual([]);
   });
 
-  it("warns on a wrap the engine doesn't know as navigation", () => {
-    expect(find(lint(node("Panel", { wrap: "rows" })), "wrap", "warning")).toBeDefined();
-    expect(find(lint(node("Panel", { wrap: "false" })), "wrap", "warning")).toBeDefined();
-  });
-
   it("allows Text's word-wrap values", () => {
     expect(lint(node("Text", { wrap: "false" }))).toEqual([]);
     expect(lint(node("Text", { wrap: "true" }))).toEqual([]);
   });
 });
 
-describe("binding name lint (rule 14)", () => {
-  it("accepts known bindings and bound values", () => {
-    expect(lint(node("Glyph", { binding: "UI_TAB_LEFT" }))).toEqual([]);
-    expect(lint(node("Glyph", { binding: "{$.binding}" }))).toEqual([]);
-    expect(lint(node("Prompt", { action: "UI_BACK", label: "Back" }))).toEqual([]);
-  });
-
-  it("warns on an unknown binding or action", () => {
-    expect(find(lint(node("Glyph", { binding: "UI_SELCT" })), "binding", "warning")).toBeDefined();
-    expect(find(lint(node("Prompt", { action: "B_UI_BACK" })), "action", "warning")).toBeDefined();
-  });
-});

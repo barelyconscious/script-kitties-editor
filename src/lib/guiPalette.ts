@@ -26,8 +26,14 @@ import type { Palette } from "./guiBinding";
 
 export type { Palette } from "./guiBinding";
 
+/**
+ * A settled palette fetch: the map, and whether the fetch worked. A failed fetch
+ * still renders (as an empty palette), but colour names can't be checked against it.
+ */
+type PaletteResult = { palette: Palette; ok: boolean };
+
 /** Module-level cache of the in-flight (or settled) palette fetch. */
-let paletteCache: Promise<Palette> | null = null;
+let paletteCache: Promise<PaletteResult> | null = null;
 
 /**
  * A monotonically increasing version, bumped on every {@link invalidatePalette}.
@@ -39,12 +45,45 @@ let paletteVersion = 0;
 /** Subscribers (the `setState` of each mounted {@link usePalette}). */
 const listeners = new Set<() => void>();
 
-/** Fetch the palette once, caching the promise. Errors resolve to an empty map. */
-function loadPalette(): Promise<Palette> {
+/** Fetch the palette once, caching the promise. Errors resolve to an empty map, not ok. */
+function loadPalette(): Promise<PaletteResult> {
   if (!paletteCache) {
-    paletteCache = invoke<Palette>("get_palette").catch(() => ({}) as Palette);
+    paletteCache = invoke<Palette>("get_palette")
+      .then((palette) => ({ palette, ok: true }))
+      .catch(() => ({ palette: {} as Palette, ok: false }));
   }
   return paletteCache;
+}
+
+/**
+ * The palette's colour names once the fetch has settled, or `null` when it failed.
+ * The save path awaits this so it checks colour names against the real palette
+ * rather than an empty one that's still loading.
+ */
+export async function loadPaletteNames(): Promise<ReadonlySet<string> | null> {
+  const { palette, ok } = await loadPalette();
+  return ok ? new Set(Object.keys(palette)) : null;
+}
+
+/**
+ * The palette's colour names for the load checks (`lib/guiValidate.ts`): `null`
+ * while the fetch is in flight or after it failed, so a caller can tell "not known"
+ * from "known and empty".
+ */
+export function usePaletteNames(): ReadonlySet<string> | null {
+  const [names, setNames] = useState<ReadonlySet<string> | null>(null);
+  const version = useSyncExternalStore(subscribePalette, getPaletteVersion);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is the re-fetch trigger, as in usePalette
+  useEffect(() => {
+    let cancelled = false;
+    loadPaletteNames().then((n) => {
+      if (!cancelled) setNames(n);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [version]);
+  return names;
 }
 
 /**
@@ -78,7 +117,7 @@ export function usePalette(): Palette {
   useEffect(() => {
     let cancelled = false;
     loadPalette().then((p) => {
-      if (!cancelled) setPalette(p);
+      if (!cancelled) setPalette(p.palette);
     });
     return () => {
       cancelled = true;

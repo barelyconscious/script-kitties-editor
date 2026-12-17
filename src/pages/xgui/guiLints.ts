@@ -15,8 +15,15 @@
  * lookup of a referenced tooltip component's parsed root. Both are injected via
  * {@link LintContext}, so the rules stay pure and the tree owns the IO.
  *
- * Lints are ADVISORY ONLY — they are never consulted by the save path and never
- * block a save. They inform; they don't gate.
+ * The lint rules below are ADVISORY: the save path doesn't consult them. The tree's
+ * badges also carry the game's LOAD problems (`lib/guiValidate.ts`, merged in by
+ * {@link lintTree} as errors); those do block saving, through `saveRefusal`, not
+ * through these lints.
+ *
+ * Rules the game's strict loading (step 2a) turned into load errors moved to the
+ * validator: non-`true`/`false` literal booleans, unknown navigation `wrap` values,
+ * unknown glyph bindings and prompt actions, placement on a grid's cell template, and
+ * bound or malformed `rows`/`columns`/`gutter`/`cellSize`.
  *
  * ── Rules (severities pinned to the design + engine ground truth) ──────────────
  *  1. `{`/`}` in any handler-kind attr → ERROR. Handler names are literal; the
@@ -31,54 +38,31 @@
  *     relative width/height) → WARNING (tooltips should size in pixels).
  *  6. The referenced tooltip component declares a controller → WARNING (v1
  *     tooltip components are presentation-only; the controller won't run).
- *  7. A literal-only boolean (`modal`, `focusable`, `defaultFocus`, `tabStrip`,
- *     `hideWithMouse`) not a clean literal boolean → ERROR for a `{token}` (read
- *     pre-binding via pugixml `as_bool`, so it never resolves), WARNING for any
- *     other non-boolean literal (the engine reads only the first character).
+ *  7. A `{token}` in a literal-only boolean (`modal`, `focusable`, `defaultFocus`,
+ *     `tabStrip`, `hideWithMouse`) → ERROR: the load check lets a bound value through,
+ *     but it's read pre-binding via pugixml `as_bool`, so it never resolves.
  *  8. A BARE `{token}` (grid-item scope) in a presentational attr OUTSIDE any
  *     GridLayout child subtree → WARNING (bare only resolves for a grid item; the
  *     author likely meant `{$.token}`).
- *  9. `position`/`size` authored on a GridLayout's DIRECT child (the template) →
- *     WARNING (dead geometry — the grid computes cell position and takes cell size
- *     from `cellSize` on the GridLayout; the template owns appearance only). Fires
- *     only on the template itself, not its descendants (which lay out normally
- *     within the cell). See design/gridlayout_cell_geometry.md.
- * 10. A `{token}` (any brace) in a GridLayout's `rows`/`columns`/`gutter`/`cellSize`
- *     → ERROR (grid structure is stamped ONCE at load, outside the runtime binding
- *     system, so a bound structural attr never resolves). `dataCollection` is exempt —
- *     it IS grammar (a scope path resolved at stamp time). See
- *     design/gridlayout_cell_geometry.md, "Grid structure is LITERAL-ONLY".
- * 11. A present, non-empty, token-free `cellSize` on a GridLayout with FEWER than four
- *     comma fields → WARNING (`cellSize` is a full UDim2 `"relX,relY,absX,absY"`; a short
- *     value is read by {@link parseUDim2} with the missing fields as 0, so a 2-field
- *     `"64,64"` becomes a 6400%-rel cell, not 64px). A 2-field numeric value gets a
- *     did-you-mean suggesting the UDim2 (`"64,64"` → `"0,0,64,64"`); other short counts
- *     get a generic message. Four well-formed fields (blanks → 0) do NOT fire. Doesn't
- *     double-fire with rule 10: a braced value errors there and is skipped here. See
- *     design/gridlayout_cell_geometry.md.
  * 12. A `{token}` in `navUp`/`navDown`/`navLeft`/`navRight`/`returnFocusTo` → ERROR
  *     (read as a plain id at load, no binding).
- * 13. A navigation `wrap` that isn't `horizontal`/`vertical`/`both` (or, on `<Text>`,
- *     word wrap's `false`/`true`) → WARNING: the engine treats any other value as
- *     no navigation wrap.
- * 14. A `<Glyph binding>` or `<Prompt action>` that is a literal but not a binding
- *     the game knows → WARNING (the game logs it and draws the name itself).
+ *
+ * (Rules 9–11, 13 and 14 moved to the validator; their numbers aren't reused.)
  *
  * @see design/xgui_ta.md — interaction attributes; the ENGINE files cited in
  *   {@link import("../../lib/guiInteraction")} are the source of truth on disagreement.
  */
 
 import { isWholeToken, parseScopeRef } from "../../lib/guiBinding";
-import { isKnownBinding } from "../../lib/guiGlyph";
 import {
   ALL_HANDLER_ATTRS,
   hasTooltip,
   LITERAL_BOOL_ATTRS,
   NAV_ID_ATTRS,
-  pugiAsBool,
   TOOLTIP_ATTR,
 } from "../../lib/guiInteraction";
 import type { GuiNode } from "../../lib/guiNode";
+import { type AssetLookup, issuesByNode, validateGui } from "../../lib/guiValidate";
 import { parseCompound, srcBasename } from "./guiProperties";
 
 /** A lint's severity — drives the badge color (error = red, warning = amber). */
@@ -113,6 +97,13 @@ export type LintContext = {
    * (rules 5–6) are SKIPPED.
    */
   resolveComponent: (tooltipRef: string) => GuiNode | null;
+  /**
+   * The palette's colour names, for the load checks' colour rule; absent or `null`
+   * while unknown, and then a colour name badges as "palette not loaded".
+   */
+  paletteNames?: ReadonlySet<string> | null;
+  /** The file lookups for the load checks on `src`, `tooltip` and `texture`; absent skips them. */
+  assets?: AssetLookup;
 };
 
 /** The handler-kind attributes: every input handler the engine reads. */
@@ -134,9 +125,6 @@ const BARE_TOKEN_EXCLUDED = new Set<string>([
   ...NAV_ID_ATTRS,
   TOOLTIP_ATTR,
 ]);
-
-/** A clean, unambiguous literal boolean the engine's `as_bool` reads as intended. */
-const CLEAN_BOOL = /^(true|false|1|0|yes|no)$/i;
 
 /** Matches each embedded `{token}` (mirrors guiBinding's interpolation grammar). */
 const EMBEDDED_TOKEN = /\{([^{}]+)\}/g;
@@ -242,20 +230,15 @@ function literalBoolLints(node: GuiNode, out: Lint[]): void {
   for (const attr of LITERAL_BOOL_ATTRS) {
     const value = node.attrs[attr];
     if (value === undefined || value === "") continue;
+    // A literal other than true/false fails the load (the validator's errors); a
+    // token passes the load check but is read pre-binding, so it never resolves.
     if (isWholeToken(value)) {
       out.push({
         severity: "error",
         attr,
         message: `${attr} is read pre-binding (as_bool) — a {token} never resolves. Use a literal true or false.`,
       });
-      continue;
     }
-    if (CLEAN_BOOL.test(value.trim())) continue; // clean literal — reads as intended
-    out.push({
-      severity: "warning",
-      attr,
-      message: `${attr}="${value}" isn't a clean boolean — the engine reads it as ${pugiAsBool(value) ? "truthy" : "falsy"} (as_bool inspects only the first character).`,
-    });
   }
 }
 
@@ -270,113 +253,6 @@ function navIdLints(node: GuiNode, out: Lint[]): void {
       message: `${attr} names an element id and is read once at load — "${value}" can't bind. Use a literal id.`,
     });
   }
-}
-
-/** Rule 14: a literal glyph binding or prompt action the game doesn't know. */
-function bindingNameLint(node: GuiNode, out: Lint[]): void {
-  const attr = node.tag === "Glyph" ? "binding" : node.tag === "Prompt" ? "action" : null;
-  if (attr === null) return;
-  const value = node.attrs[attr];
-  if (value === undefined || value.includes("{")) return;
-  if (isKnownBinding(value)) return;
-  out.push({
-    severity: "warning",
-    attr,
-    message: `${attr}="${value}" isn't a binding the game knows (e.g. UI_SELECT, UI_BACK) — it would show the name itself.`,
-  });
-}
-
-/** The navigation `wrap` modes the engine recognizes (`ReadNavAttributes`). */
-const NAV_WRAP_MODES = new Set(["horizontal", "vertical", "both"]);
-
-/**
- * Rule 13: a navigation `wrap` the engine doesn't recognize. On `<Text>`, `wrap` is
- * also word wrap, so `true`/`false` are fine there.
- */
-function navWrapLint(node: GuiNode, out: Lint[]): void {
-  const value = node.attrs.wrap;
-  if (value === undefined || value === "" || NAV_WRAP_MODES.has(value)) return;
-  if (node.tag === "Text" && (value === "true" || value === "false" || isWholeToken(value))) return;
-  out.push({
-    severity: "warning",
-    attr: "wrap",
-    message: `wrap="${value}" isn't a navigation wrap — use horizontal, vertical or both (the engine reads anything else as no wrap).`,
-  });
-}
-
-/**
- * Rule 9: `position`/`size` on a GridLayout's DIRECT child is dead geometry — the grid
- * assigns the cell's position (grid-computed) and size (from `cellSize` on the grid),
- * so the template's own geometry is ignored. Fires on PRESENCE (not value) and only on
- * the template itself; a descendant deeper in the template lays out normally within the
- * cell, so it is left alone. See design/gridlayout_cell_geometry.md.
- */
-function gridChildGeometryLints(node: GuiNode, isGridTemplate: boolean, out: Lint[]): void {
-  if (!isGridTemplate) return;
-  for (const attr of ["position", "size"] as const) {
-    if (attr in node.attrs) {
-      out.push({
-        severity: "warning",
-        attr,
-        message: `${attr} on a GridLayout child is ignored — the grid computes each cell's position, and cell size comes from cellSize on the GridLayout. Set cellSize on the grid instead.`,
-      });
-    }
-  }
-}
-
-/**
- * The GridLayout STRUCTURAL attributes that are literal-only — stamped once at load,
- * outside the runtime binding system (rule 10). `dataCollection` is intentionally
- * absent: it is grammar (a scope path resolved at stamp time), not structure.
- */
-const GRID_STRUCTURE_ATTRS: readonly string[] = ["rows", "columns", "gutter", "cellSize"];
-
-/**
- * Rule 10: a `{token}` in a GridLayout's `rows`/`columns`/`gutter`/`cellSize` is a dead
- * binding — grid structure is baked once at load, outside the runtime binding system, so
- * a braced structural attr never resolves. Fires only on the `<GridLayout>` element
- * itself. `dataCollection` is exempt (it IS grammar).
- */
-function gridStructureLints(node: GuiNode, out: Lint[]): void {
-  if (node.tag !== "GridLayout") return;
-  for (const attr of GRID_STRUCTURE_ATTRS) {
-    const value = node.attrs[attr];
-    if (value === undefined || value === "") continue;
-    if (value.includes("{") || value.includes("}")) {
-      out.push({
-        severity: "error",
-        attr,
-        message: `${attr}="${value}" can't bind — grid structure is stamped at load, outside the runtime binding system. Use a literal value.`,
-      });
-      continue; // rule 11 doesn't double-fire on a token value that already errored.
-    }
-    // Rule 11: a present, non-empty, token-free cellSize with FEWER than four fields.
-    if (attr === "cellSize" && value.split(",").length < 4) {
-      out.push({
-        severity: "warning",
-        attr,
-        message: malformedCellSizeMessage(value),
-      });
-    }
-  }
-}
-
-/**
- * Rule 11's message for a short `cellSize`. A cellSize is a full UDim2
- * `"relX,relY,absX,absY"` (four fields); a value with fewer fields is read by
- * {@link parseUDim2} with the missing fields as 0, so it renders wrongly rather than as
- * the author intended. The common mistake is the TWO-field pixel pair authors reach for
- * by muscle memory (`"64,64"`, which becomes a 6400%-rel cell) — so an exactly-two
- * numeric-field value gets a did-you-mean pointing at the full UDim2 (`"64,64"` →
- * `"0,0,64,64"`, the fixed-pixel form). Other short counts get a generic message.
- */
-function malformedCellSizeMessage(value: string): string {
-  const parts = value.split(",").map((p) => p.trim());
-  if (parts.length === 2 && parts.every((p) => p !== "" && Number.isFinite(Number(p)))) {
-    const suggestion = `0,0,${parts[0]},${parts[1]}`;
-    return `cellSize is a UDim2 "relX,relY,absX,absY" — did you mean "${suggestion}"?`;
-  }
-  return `cellSize is a UDim2 "relX,relY,absX,absY" (four comma fields) — this has ${parts.length}.`;
 }
 
 /** Rule 8: a bare grid-item token used outside any GridLayout subtree is likely a `$.` mistake. */
@@ -428,11 +304,7 @@ export function nodeLints(node: GuiNode, grid: GridLintContext, ctx: LintContext
   tooltipLints(node, ctx, out);
   literalBoolLints(node, out);
   navIdLints(node, out);
-  navWrapLint(node, out);
-  bindingNameLint(node, out);
   bareTokenLints(node, grid.insideGrid, out);
-  gridChildGeometryLints(node, grid.isGridTemplate, out);
-  gridStructureLints(node, out);
   return out;
 }
 
@@ -442,15 +314,28 @@ export function nodeLints(node: GuiNode, grid: GridLintContext, ctx: LintContext
  * where there's something to say). Threads the GridLayout context: a node is
  * "inside a grid" when it is a descendant of a GridLayout (the item template) — the
  * GridLayout element itself is NOT (its `dataCollection` binds the View scope).
+ *
+ * Every problem the game's loader refuses the file for (`lib/guiValidate.ts`) comes
+ * first on its node, as an error: those block saving.
  */
 export function lintTree(root: GuiNode, ctx: LintContext): Map<string, Lint[]> {
   const out = new Map<string, Lint[]>();
+  const opts = { paletteNames: ctx.paletteNames ?? null, assets: ctx.assets };
+  for (const [nodeId, issues] of issuesByNode(validateGui(root, opts))) {
+    out.set(
+      nodeId,
+      issues.map((i) => ({
+        severity: "error",
+        attr: i.attr ?? "",
+        message: `The game won't load this: ${i.message}`,
+      })),
+    );
+  }
   const walk = (node: GuiNode, insideGrid: boolean, isGridTemplate: boolean): void => {
     const lints = nodeLints(node, { insideGrid, isGridTemplate }, ctx);
-    if (lints.length > 0) out.set(node.nodeId, lints);
+    if (lints.length > 0) out.set(node.nodeId, [...(out.get(node.nodeId) ?? []), ...lints]);
     const isGrid = node.tag === "GridLayout";
-    // Children of a grid are its templates (rule 9); the whole subtree is "inside a
-    // grid" for the bare-token rule (rule 8).
+    // The whole subtree of a grid is "inside a grid" for the bare-token rule (rule 8).
     for (const child of node.children) walk(child, insideGrid || isGrid, isGrid);
   };
   walk(root, false, false);

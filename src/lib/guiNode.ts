@@ -21,6 +21,8 @@
  * the game's XGUI v2 step 3 (`GUILoader.cpp` `schema`): a `<Glyph>` is a Panel that
  * shows the button or key for its `binding`; a `<PromptBar>` is a Panel whose
  * `<Prompt action label/>` children the loader expands into glyph + label pairs.
+ * `Stack` came with step 2a (`lld_viewport_layout.md` §4): an element that places its
+ * children one after another.
  */
 export type GuiTag =
   | "View"
@@ -30,7 +32,8 @@ export type GuiTag =
   | "GridLayout"
   | "Glyph"
   | "PromptBar"
-  | "Prompt";
+  | "Prompt"
+  | "Stack";
 
 /** The modeled tags, as a runtime set for parse-time validation. */
 const KNOWN_TAGS = new Set<GuiTag>([
@@ -42,6 +45,7 @@ const KNOWN_TAGS = new Set<GuiTag>([
   "Glyph",
   "PromptBar",
   "Prompt",
+  "Stack",
 ]);
 
 /**
@@ -58,11 +62,13 @@ const IGNORED_TAGS = new Set<string>(["Event"]);
  * stamps any element `AddChildElement` builds; the editor offers the box-producing
  * ones (a grid of prompt bars has no use).
  */
-const GRID_CHILD_TAGS = new Set<GuiTag>(["Panel", "Text", "Component", "Glyph"]);
+const GRID_CHILD_TAGS = new Set<GuiTag>(["Panel", "Text", "Component", "Glyph", "Stack"]);
 
 /**
  * The tags that may hold a `<GridLayout>`. The engine reads a grid among any
  * Panel-built element's children (`GUILoader::GetPanel`), which includes `<Glyph>`.
+ * Not `<Stack>`: its grid's cells would each become a separate Stack child, which the
+ * game refuses (`CheckStackChild`); a grid goes in a sized Panel inside the Stack.
  */
 const GRID_PARENT_TAGS = new Set<GuiTag | null>(["Panel", "View", "Glyph"]);
 
@@ -294,7 +300,7 @@ function normalizeLegacyAttrs(tag: string, attrs: Record<string, string>): Recor
  * - `<GridLayout>` is a non-visual control element that repeats a single child:
  *   it may appear ONLY as a child of `<Panel>`, `<Glyph>` or `<View>` (so it can
  *   never nest inside another GridLayout); it may have AT MOST ONE child, whose tag
- *   must be `<Panel>`, `<Text>`, `<Component>` or `<Glyph>`; and a container may hold
+ *   must be `<Panel>`, `<Text>`, `<Component>`, `<Glyph>` or `<Stack>`; and a container may hold
  *   at most ONE `<GridLayout>` among its children (a grid fills its container, so
  *   sibling grids are meaningless). Lenient repair is NOT wanted — invalid
  *   hand-authored XML throws here, and the tree editor prevents authoring it.
@@ -417,7 +423,7 @@ export function parseGui(xml: string): GuiNode {
         // A GridLayout repeats a SINGLE child of one of GRID_CHILD_TAGS.
         if (!GRID_CHILD_TAGS.has(child.tag)) {
           throw new GuiParseError(
-            `<GridLayout> may only contain a <Panel>, <Text>, <Component>, or <Glyph> child, found <${child.tag}>`,
+            `<GridLayout> may only contain a <Panel>, <Text>, <Component>, <Glyph> or <Stack> child, found <${child.tag}>`,
           );
         }
         if (node.children.length > 1) {

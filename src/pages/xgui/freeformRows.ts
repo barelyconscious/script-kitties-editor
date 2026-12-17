@@ -20,9 +20,11 @@
  * rows keyed by that id, so the input never remounts while you type; renaming a
  * key only mutates the row's `name`, never its identity. Commit to `attrs`
  * rebuilds the freeform region from the rows ({@link rowsToAttrs}) — a blank-named
- * row is simply not committed (it's an in-progress add), and an empty VALUE is
- * preserved as `name=""` rather than triggering a remove. Removal happens ONLY via
- * the explicit remove button (drop the row from local state, then commit).
+ * row is simply not committed (it's an in-progress add), and neither is a row with
+ * an empty VALUE: the row stays in the panel (so clearing a value doesn't delete the
+ * row under the cursor) but `name=""` isn't written, since an empty override is a
+ * value the game's strict loading doesn't expect (step 2a story 7). Removal happens
+ * ONLY via the explicit remove button (drop the row from local state, then commit).
  *
  * No React, no IO here — {@link PropertiesPanel} reads and dispatches off these,
  * mirroring {@link import("./guiProperties")}.
@@ -107,11 +109,12 @@ export function deriveRows(node: GuiNode): OverrideRow[] {
  * local until commit). The rule:
  *  - For each current freeform attr (in authored order), reuse an existing row
  *    with the same `name` (keeping its id) if one exists; otherwise mint a row.
- *  - Blank-named rows in `prev` (an in-progress "Add property" with no name yet)
+ *  - Blank-named rows in `prev` (an in-progress "Add property" with no name yet),
+ *    and named rows with an empty value (which {@link rowsToAttrs} doesn't write),
  *    are CARRIED THROUGH at the end — they have no attr to match but represent a
- *    row the user is still filling in, so dropping them would yank the add row out
+ *    row the user is still filling in, so dropping them would yank the row out
  *    from under them.
- *  - Rows whose name no longer matches any current attr (e.g. the attr was
+ *  - Other rows whose name no longer matches any current attr (e.g. the attr was
  *    removed externally) are dropped.
  *
  * When the rows already mirror the attrs (the common case — our own commit just
@@ -131,9 +134,12 @@ export function reconcileRows(prev: readonly OverrideRow[], node: GuiNode): Over
     if (existing) return existing.value === value ? existing : { ...existing, value };
     return { id: mintRowId(), name, value };
   });
-  // Carry through in-progress blank-named rows (the "Add property" affordance).
+  // Carry through in-progress rows the attrs don't hold: blank-named ones (the "Add
+  // property" affordance) and named ones whose value is empty (never written, see
+  // rowsToAttrs), unless an attr of that name now exists.
+  const present = new Set(names);
   for (const row of prev) {
-    if (row.name === "") next.push(row);
+    if (row.name === "" || (row.value === "" && !present.has(row.name))) next.push(row);
   }
   return next;
 }
@@ -161,8 +167,10 @@ export function rowsEqual(a: readonly OverrideRow[], b: readonly OverrideRow[]):
  * Rules that make typing safe (task 486):
  *  - A blank-NAMED row is skipped: it's an in-progress "Add property" with no
  *    attribute name yet, so it contributes nothing to the serialized attrs.
- *  - An empty VALUE is preserved as `name=""` (NOT dropped): clearing a value
- *    field must not delete the property — only the explicit remove button does.
+ *  - An empty VALUE isn't written either: the row stays in the panel (reconcileRows
+ *    carries it), but an empty override isn't a value to save. Clearing a value
+ *    therefore drops the attribute from the file without deleting the row; only the
+ *    remove button deletes the row.
  *  - A duplicate name (two rows renamed to the same key) keeps the LAST row's
  *    value, matching how a single attrs map can hold one value per key. The panel
  *    surfaces the collision visually; this stays a deterministic merge.
@@ -184,10 +192,10 @@ export function rowsToAttrs(node: GuiNode, rows: readonly OverrideRow[]): Record
       protectedNames.add(name);
     }
   }
-  // 2. Append freeform rows in row order. Blank names skipped; empty values kept.
+  // 2. Append freeform rows in row order. Blank names and empty values skipped.
   for (const row of rows) {
     const name = row.name.trim();
-    if (name === "") continue;
+    if (name === "" || row.value === "") continue;
     // Never clobber a protected (schema/id/src) key — a row renamed to e.g.
     // `position` is ignored rather than overwriting the typed field (the panel
     // disallows it visually; this guards the data). A duplicate OVERRIDE name

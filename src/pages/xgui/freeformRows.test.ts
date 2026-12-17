@@ -133,10 +133,18 @@ describe("rowsToAttrs", () => {
     });
   });
 
-  it("KEEPS an empty value (clearing a field must not delete the property)", () => {
+  it("doesn't write an empty value (an empty override isn't saved)", () => {
     const n = node("Component", { src: "x", label: "Potions" });
     const rows: OverrideRow[] = [{ id: "row1", name: "label", value: "" }];
-    expect(rowsToAttrs(n, rows)).toEqual({ src: "x", label: "" });
+    expect(rowsToAttrs(n, rows)).toEqual({ src: "x" });
+  });
+
+  it("keeps a cleared row in the panel though its attr is gone (reconcileRows)", () => {
+    // Clearing the value must not delete the row under the cursor: the row is
+    // carried while its value is empty, and writes again once it has one.
+    const prev: OverrideRow[] = [{ id: "row1", name: "label", value: "" }];
+    const n = node("Component", { src: "x" });
+    expect(reconcileRows(prev, n)).toEqual(prev);
   });
 
   it("SKIPS a blank-named row (an in-progress Add contributes nothing)", () => {

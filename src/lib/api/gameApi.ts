@@ -12,18 +12,20 @@
  *
  * GROUND TRUTH: this tree is synced to the actual worlds-cpp sol2 bindings, not
  * to any editor's doc. The engine registers its Lua surface in
- * `LuaLoader.cpp` (14 `ScriptLibrary*`/GUI libs) plus two Lua preludes,
- * `Scripts/__globals.lua` and `Scripts/__libcombat.lua`. Where an older doc
+ * `LuaLoader.cpp` (the `ScriptLibrary*`/GUI libs and `CombatLuaRegistration.cpp`)
+ * plus one Lua prelude, `Scripts/__globals.lua`. Where an older doc
  * disagreed with the bindings, the bindings win (e.g. there is no DLC API,
  * `GetParty` returns a `Party` not a `Creature[]`, `Ability.shape` is an
  * `AbilityShape` enum not a geometry `Shape`, `Inventory.swapItems` takes two
  * indices, `Creature.abilities` is `AbilityAttack[]`). Symbols that come from
- * the Lua preludes rather than a C++ binding are flagged in their docs.
+ * the Lua prelude rather than a C++ binding are flagged in their docs. The
+ * game's `LuaGuardTest` (WorldsTest) fails on any shipped script that names an
+ * unregistered global or member, so a name the game drops shows up there.
  *
  * Authoring rules, so the tree does not drift:
  *  - Every item has a `name` and a `type`.
  *  - Top-level names are unique. Nested member names may repeat only where the
- *    game genuinely overloads them (e.g. `Creature.removeEffect`).
+ *    game genuinely overloads them (e.g. `Area.isTileBlocked`).
  *  - `documentation` is prose for the reference pane. `insertText` (a Monaco
  *    snippet) and `detail` (a short type hint) are completion-provider hints.
  */
@@ -70,7 +72,7 @@ export type ApiItemType =
   | "function" // a global or constructor function
   | "method" // a function called on a receiver (obj:fn / obj.fn)
   | "property" // a readable/writable field on an object
-  | "constant" // a named constant value (enum member, ArenaEffects entry)
+  | "constant" // a named constant value (an enum member)
   | "callback" // an overridable hook the modder implements
   | "keyword" // a Lua reserved word
   // primitive value types
@@ -384,29 +386,13 @@ const luaStdlib = (): ApiItem[] => [
 ];
 
 // ---------------------------------------------------------------------------
-// Enums — `lua.new_enum(...)` across the ScriptLibrary* set, plus the two
-// prelude "enum-like" tables (CombatAction, ArenaEffects). Ground truth:
-// ScriptLibraryDataTypes.h, ScriptLibraryBattleManager.h, ScriptLibraryInput.h,
-// ScriptLibraryGameManager.h, ScriptLibraryDirector.h, LGUI.h, __globals.lua.
+// Enums — `lua.new_enum(...)` across the ScriptLibrary* set and
+// CombatLuaRegistration.cpp. Ground truth: ScriptLibraryDataTypes.cpp,
+// ScriptLibraryInput.h, ScriptLibraryGameManager.cpp, ScriptLibraryDirector.h,
+// LGUI.h, CombatLuaRegistration.cpp.
 // ---------------------------------------------------------------------------
 
 const enums = (): ApiItem[] => [
-  {
-    name: "Biome",
-    type: "enum",
-    documentation: "The biome of an area. (C++ enum.)",
-    members: [
-      { name: "FOREST", type: "constant", documentation: "A FOREST biome." },
-      { name: "PLAINS", type: "constant", documentation: "A PLAINS biome." },
-      { name: "DESERT", type: "constant", documentation: "A DESERT biome." },
-      { name: "TUNDRA", type: "constant", documentation: "A TUNDRA biome." },
-      { name: "SWAMP", type: "constant", documentation: "A SWAMP biome." },
-      { name: "MOUNTAINS", type: "constant", documentation: "A MOUNTAINS biome." },
-      { name: "CAVE", type: "constant", documentation: "A CAVE biome." },
-      { name: "CITY", type: "constant", documentation: "A CITY biome." },
-      { name: "WATER", type: "constant", documentation: "A WATER biome." },
-    ],
-  },
   {
     name: "ItemRarity",
     type: "enum",
@@ -422,59 +408,60 @@ const enums = (): ApiItem[] => [
     ],
   },
   {
-    name: "SpellSchool",
+    name: "Element",
     type: "enum",
     tags: ["battle"],
-    documentation: "The spell school of an action's damage. (C++ enum.)",
+    documentation:
+      "The element of an action's damage. (C++ enum, CombatLuaRegistration.cpp.) The old name `SpellSchool` is still registered as the same table for one release so older scripts load; write `Element` in new scripts.",
     members: [
       {
         name: "PHYSICAL",
         type: "constant",
         documentation: "Physical damage.",
-        insertText: "SpellSchool.PHYSICAL",
-        detail: "SpellSchool",
+        insertText: "Element.PHYSICAL",
+        detail: "Element",
       },
       {
         name: "FIRE",
         type: "constant",
         documentation: "Fire damage.",
-        insertText: "SpellSchool.FIRE",
-        detail: "SpellSchool",
+        insertText: "Element.FIRE",
+        detail: "Element",
       },
       {
         name: "WATER",
         type: "constant",
         documentation: "Water damage.",
-        insertText: "SpellSchool.WATER",
-        detail: "SpellSchool",
+        insertText: "Element.WATER",
+        detail: "Element",
       },
       {
         name: "ELECTRIC",
         type: "constant",
         documentation: "Electric damage.",
-        insertText: "SpellSchool.ELECTRIC",
-        detail: "SpellSchool",
+        insertText: "Element.ELECTRIC",
+        detail: "Element",
       },
       {
         name: "POISON",
         type: "constant",
         documentation: "Poison damage.",
-        insertText: "SpellSchool.POISON",
-        detail: "SpellSchool",
+        insertText: "Element.POISON",
+        detail: "Element",
       },
       {
         name: "FROST",
         type: "constant",
         documentation: "Frost damage.",
-        insertText: "SpellSchool.FROST",
-        detail: "SpellSchool",
+        insertText: "Element.FROST",
+        detail: "Element",
       },
       {
         name: "SHADOW",
         type: "constant",
         documentation: "Shadow damage.",
-        insertText: "SpellSchool.SHADOW",
-        detail: "SpellSchool",
+        insertText: "Element.SHADOW",
+        detail: "Element",
       },
     ],
   },
@@ -538,7 +525,7 @@ const enums = (): ApiItem[] => [
     name: "Key",
     type: "enum",
     tags: ["input"],
-    documentation: "Named input bindings, used with Input:isPressed / isDown / isUp. (C++ enum.)",
+    documentation: "Named input bindings, used with Input:isPressed and Glyph. (C++ enum.)",
     members: [
       { name: "UP", type: "constant", documentation: "UI up." },
       { name: "DOWN", type: "constant", documentation: "UI down." },
@@ -559,23 +546,6 @@ const enums = (): ApiItem[] => [
       { name: "ABILITY2", type: "constant", documentation: "Battle ability 2." },
       { name: "ABILITY3", type: "constant", documentation: "Battle ability 3." },
       { name: "ABILITY4", type: "constant", documentation: "Battle ability 4." },
-    ],
-  },
-  {
-    name: "KeyBinding",
-    type: "enum",
-    tags: ["input"],
-    documentation:
-      "DEPRECATED (engine comment) — the older UI-only binding enum. Prefer `Key`. (C++ enum.)",
-    members: [
-      { name: "UI_UP", type: "constant", documentation: "UI up." },
-      { name: "UI_DOWN", type: "constant", documentation: "UI down." },
-      { name: "UI_RIGHT", type: "constant", documentation: "UI right." },
-      { name: "UI_LEFT", type: "constant", documentation: "UI left." },
-      { name: "UI_TAB_RIGHT", type: "constant", documentation: "Tab right." },
-      { name: "UI_TAB_LEFT", type: "constant", documentation: "Tab left." },
-      { name: "UI_SELECT", type: "constant", documentation: "Select." },
-      { name: "UI_BACK", type: "constant", documentation: "Back." },
     ],
   },
   {
@@ -616,7 +586,7 @@ const enums = (): ApiItem[] => [
     type: "enum",
     tags: ["battle"],
     documentation:
-      "Kinds of combat action. Defined as a plain Lua TABLE of string constants in __globals.lua (not a C++ enum); the values are the strings below. Also the conceptual shape of an action object you build and push via Combat:addAction — the fields are documented here for reference.",
+      "Kinds of combat action. (C++ enum, CombatLuaRegistration.cpp.) Also the conceptual shape of an action table, which the __globals.lua helpers (DoDamage, ApplyEffect, ModifyAP, Shield, …) build for you — the fields are documented here for reference.",
     members: [
       {
         name: "DAMAGE",
@@ -669,28 +639,7 @@ const enums = (): ApiItem[] => [
         insertText: "CombatAction.SHIELD",
         detail: "CombatAction",
       },
-      {
-        name: "SET_ARENA_EFFECT",
-        type: "constant",
-        documentation: "Places an arena effect over an area.",
-        insertText: "CombatAction.SET_ARENA_EFFECT",
-        detail: "CombatAction",
-      },
-      {
-        name: "SPRITE_ANIMATION",
-        type: "constant",
-        documentation: "Plays a sprite animation.",
-        insertText: "CombatAction.SPRITE_ANIMATION",
-        detail: "CombatAction",
-      },
-      {
-        name: "CREATE_ENTITY",
-        type: "constant",
-        documentation: "Creates a battle entity.",
-        insertText: "CombatAction.CREATE_ENTITY",
-        detail: "CombatAction",
-      },
-      // action-object fields (the shape of a table you build for addAction)
+      // action-table fields (the shape of a table the helpers build)
       {
         name: "action",
         type: "property",
@@ -731,17 +680,18 @@ const enums = (): ApiItem[] => [
         detail: "int",
       },
       {
-        name: "spellSchool",
+        name: "element",
         type: "property",
-        documentation: "The spell school of a DAMAGE action.",
-        detail: "SpellSchool",
+        documentation:
+          "The element of a DAMAGE action (DoDamage's second argument). The game still reads the old key `spellSchool` for one release.",
+        detail: "Element",
       },
       {
         name: "effect",
         type: "property",
         documentation:
-          "The effect id or name for APPLY_EFFECT / REMOVE_EFFECT / DISPEL_EFFECT (a string; an effect object is rejected), or the arena effect for SET_ARENA_EFFECT. REMOVE_EFFECT / DISPEL_EFFECT can match by tag with `removeTag` instead.",
-        detail: "string | ArenaEffect",
+          "The effect id or name for APPLY_EFFECT / REMOVE_EFFECT / DISPEL_EFFECT (a string; an effect object is rejected). REMOVE_EFFECT / DISPEL_EFFECT can match by tag with `removeTag` instead.",
+        detail: "string",
       },
       {
         name: "duration",
@@ -758,108 +708,9 @@ const enums = (): ApiItem[] => [
       {
         name: "position",
         type: "property",
-        documentation: "The position for MOVE / CREATE_ENTITY / SPRITE_ANIMATION.",
+        documentation: "The position for MOVE.",
         detail: "Point",
       },
-      {
-        name: "sprite",
-        type: "property",
-        documentation: "The sprite for a SPRITE_ANIMATION / CREATE_ENTITY action.",
-        detail: "string",
-      },
-      {
-        name: "shape",
-        type: "property",
-        documentation: "The shape for a SET_ARENA_EFFECT action.",
-        detail: "Shape",
-      },
-      {
-        name: "radius",
-        type: "property",
-        documentation: "The radius for a SET_ARENA_EFFECT action.",
-        detail: "int",
-      },
-      {
-        name: "script",
-        type: "property",
-        documentation: "The script for a CREATE_ENTITY action.",
-        detail: "string",
-      },
-      {
-        name: "name",
-        type: "property",
-        documentation: "The name for a CREATE_ENTITY action.",
-        detail: "string",
-      },
-      {
-        name: "description",
-        type: "property",
-        documentation: "The description for a CREATE_ENTITY action.",
-        detail: "string",
-      },
-    ],
-  },
-  {
-    name: "ArenaEffects",
-    type: "namespace",
-    tags: ["battle"],
-    documentation:
-      "The built-in arena effects, as a table of ready-made ArenaEffect instances. Defined in the Lua prelude (__globals.lua), not a C++ binding — use e.g. ArenaEffects.burning with Combat:addArenaEffect / BattleState:setArenaEffect.",
-    members: [
-      {
-        name: "burning",
-        type: "constant",
-        documentation: "Burning — causes fire damage.",
-        detail: "ArenaEffect",
-      },
-      { name: "wet", type: "constant", documentation: "Wet.", detail: "ArenaEffect" },
-      {
-        name: "electrified",
-        type: "constant",
-        documentation: "Electrified — +physical damage, chance to stun.",
-        detail: "ArenaEffect",
-      },
-      { name: "poisoned", type: "constant", documentation: "Poisoned.", detail: "ArenaEffect" },
-      {
-        name: "frozen",
-        type: "constant",
-        documentation: "Frozen — chance to stun on step.",
-        detail: "ArenaEffect",
-      },
-      { name: "steam", type: "constant", documentation: "Steam — blinds.", detail: "ArenaEffect" },
-      {
-        name: "blizzard",
-        type: "constant",
-        documentation: "Blizzard — chills.",
-        detail: "ArenaEffect",
-      },
-      { name: "ice", type: "constant", documentation: "Ice.", detail: "ArenaEffect" },
-      {
-        name: "lightningStrike",
-        type: "constant",
-        documentation: "Lightning strike — electric damage on placement.",
-        detail: "ArenaEffect",
-      },
-      {
-        name: "powerSurge",
-        type: "constant",
-        documentation: "Power surge.",
-        detail: "ArenaEffect",
-      },
-      { name: "smoke", type: "constant", documentation: "Smoke — blinds.", detail: "ArenaEffect" },
-      {
-        name: "thunderstorm",
-        type: "constant",
-        documentation: "Thunderstorm.",
-        detail: "ArenaEffect",
-      },
-      {
-        name: "explosion",
-        type: "constant",
-        documentation: "Explosion — fire damage on placement.",
-        detail: "ArenaEffect",
-      },
-      { name: "sludge", type: "constant", documentation: "Sludge.", detail: "ArenaEffect" },
     ],
   },
 ];
@@ -1162,12 +1013,6 @@ const gameTypes = (): ApiItem[] => [
         detail: "int",
       },
       {
-        name: "levelUpExp",
-        type: "property",
-        documentation: "The XP required for the next level (read-only; same as nextXP).",
-        detail: "int",
-      },
-      {
         name: "stats",
         type: "property",
         documentation: "The stats of the creature.",
@@ -1186,55 +1031,10 @@ const gameTypes = (): ApiItem[] => [
         detail: "AbilityAttack[]",
       },
       {
-        name: "attacks",
-        type: "property",
-        documentation: "DEPRECATED alias for `abilities`.",
-        detail: "AbilityAttack[]",
-      },
-      {
         name: "charms",
         type: "property",
         documentation: "The creature's equipped charms (read-only).",
         detail: "Charm[]",
-      },
-      {
-        name: "applyEffect",
-        type: "method",
-        documentation:
-          "Applies an effect to the creature by id. Duration defaults to -1 (indefinite).",
-        args: [
-          { name: "effect", type: "string" },
-          { name: "duration", type: "int" },
-        ],
-      },
-      {
-        name: "removeEffect",
-        type: "method",
-        documentation: "Removes an effect from the creature by id.",
-        args: [{ name: "effectId", type: "string" }],
-      },
-      {
-        name: "removeEffect",
-        type: "method",
-        documentation: "Removes a specific effect instance from the creature.",
-        args: [{ name: "effect", type: "CreatureEffect" }],
-      },
-      {
-        name: "takeDamage",
-        type: "method",
-        documentation:
-          "Reduces health by amount (clamped at 0). Lua-prelude extension (__globals.lua) — does not run the combat pipeline.",
-        args: [
-          { name: "amount", type: "double" },
-          { name: "spellSchool", type: "SpellSchool" },
-        ],
-      },
-      {
-        name: "takeHealing",
-        type: "method",
-        documentation:
-          "Increases health by amount (clamped at maxHealth). Lua-prelude extension (__globals.lua).",
-        args: [{ name: "amount", type: "double" }],
       },
     ],
   },
@@ -1243,7 +1043,7 @@ const gameTypes = (): ApiItem[] => [
     type: "object",
     tags: ["battle"],
     documentation:
-      "A creature in combat (BattleCreatureV2 — wraps a Creature with combat state). The `explicitly*` variants bypass the combat action pipeline (no notifications/effects); the plain variants run it.",
+      "A creature in combat (wraps a Creature with combat state). Read-only from Lua: damage, healing and effects go through combat actions (DoDamage, ApplyEffect, …), not methods on the creature.",
     members: [
       {
         name: "name",
@@ -1294,15 +1094,16 @@ const gameTypes = (): ApiItem[] => [
         detail: "int",
       },
       {
-        name: "attacks",
+        name: "abilities",
         type: "property",
-        documentation: "The creature's ability attacks (read-only).",
+        documentation:
+          "The creature's ability attacks: the same list as Creature.abilities, so code reads one name whether it holds a Creature or a BattleCreature.",
         detail: "AbilityAttack[]",
       },
       {
         name: "position",
         type: "property",
-        documentation: "The tile position (read/write).",
+        documentation: "The tile position (read-only).",
         detail: "Point",
       },
       {
@@ -1322,71 +1123,6 @@ const gameTypes = (): ApiItem[] => [
         type: "property",
         documentation: "The shield pool's current points (read-only; 0 when none).",
         detail: "double",
-      },
-      {
-        name: "explicitlySetPosition",
-        type: "method",
-        documentation: "Sets the position without triggering movement side effects.",
-        args: [{ name: "position", type: "Point" }],
-      },
-      {
-        name: "applyEffect",
-        type: "method",
-        documentation: "Applies an effect by id for a duration; returns the created effect.",
-        args: [
-          { name: "effect", type: "string" },
-          { name: "duration", type: "int" },
-        ],
-        returns: { type: "CreatureEffect" },
-      },
-      {
-        name: "explicitlyApplyEffect",
-        type: "method",
-        documentation: "Applies an effect instance directly (no pipeline); returns it.",
-        args: [{ name: "effect", type: "CreatureEffect" }],
-        returns: { type: "CreatureEffect" },
-      },
-      {
-        name: "removeEffect",
-        type: "method",
-        documentation: "Removes an effect instance from the creature.",
-        args: [{ name: "effect", type: "CreatureEffect" }],
-      },
-      {
-        name: "explicitlyRemoveEffect",
-        type: "method",
-        documentation: "Removes an effect instance directly (no pipeline).",
-        args: [{ name: "effect", type: "CreatureEffect" }],
-      },
-      {
-        name: "takeDamage",
-        type: "method",
-        documentation: "Takes damage of a type (runs the combat pipeline; handles death).",
-        args: [
-          { name: "amount", type: "double" },
-          { name: "type", type: "SpellSchool" },
-        ],
-      },
-      {
-        name: "explicitlyTakeDamage",
-        type: "method",
-        documentation: "Takes damage directly (no pipeline).",
-        args: [
-          { name: "amount", type: "double" },
-          { name: "type", type: "SpellSchool" },
-        ],
-      },
-      {
-        name: "takeHealing",
-        type: "method",
-        documentation: "Takes healing (runs the pipeline; handles over-heal).",
-        args: [{ name: "amount", type: "double" }],
-      },
-      {
-        name: "explicitlyTakeHealing",
-        type: "method",
-        documentation: "Takes healing directly (no pipeline).",
-        args: [{ name: "amount", type: "double" }],
       },
       {
         name: "distance",
@@ -1499,12 +1235,6 @@ const gameTypes = (): ApiItem[] => [
         detail: "string",
       },
       {
-        name: "duration",
-        type: "property",
-        documentation: "The remaining duration, in turns.",
-        detail: "int",
-      },
-      {
         name: "caster",
         type: "property",
         documentation: "The creature that applied the effect.",
@@ -1555,70 +1285,6 @@ const gameTypes = (): ApiItem[] => [
         type: "callback",
         documentation: "Overridable. Called on the OutgoingAction stage of an attack.",
         args: [{ name: "action", type: "CombatAction" }],
-      },
-    ],
-  },
-  {
-    name: "ArenaEffect",
-    type: "object",
-    tags: ["battle"],
-    documentation:
-      "An effect placed on a tile of the battle arena. Construct with ArenaEffect.new(name, description, sprite, buff, duration). Supports dynamic extra properties.",
-    members: [
-      {
-        name: "name",
-        type: "property",
-        documentation: "The name of the effect.",
-        detail: "string",
-      },
-      {
-        name: "description",
-        type: "property",
-        documentation: "The description of the effect.",
-        detail: "string",
-      },
-      {
-        name: "buff",
-        type: "property",
-        documentation: "The creature-effect id this tile applies (its 'buff').",
-        detail: "string",
-      },
-      {
-        name: "sprite",
-        type: "property",
-        documentation: "The tile sprite of the effect.",
-        detail: "string",
-      },
-      {
-        name: "duration",
-        type: "property",
-        documentation: "The duration, in turns.",
-        detail: "int",
-      },
-      {
-        name: "onSteppedOn",
-        type: "callback",
-        documentation:
-          "Overridable. Called when a creature steps on the effect (receives the creature).",
-      },
-      {
-        name: "onEffectApplied",
-        type: "callback",
-        documentation:
-          "Overridable. Called when the effect is placed on a tile (receives the position).",
-      },
-      {
-        name: "new",
-        type: "function",
-        documentation: "Constructs an ArenaEffect.",
-        args: [
-          { name: "name", type: "string" },
-          { name: "description", type: "string" },
-          { name: "sprite", type: "string" },
-          { name: "buff", type: "string" },
-          { name: "duration", type: "int" },
-        ],
-        returns: { type: "ArenaEffect" },
       },
     ],
   },
@@ -1695,7 +1361,7 @@ const gameTypes = (): ApiItem[] => [
     type: "object",
     tags: ["battle"],
     documentation:
-      "A read-only ability definition from the ability library (what GetAbilityLibrary returns). Same fields as Ability, all read-only.",
+      "A read-only ability definition from the ability library (what GameManager:getAbilityLibrary() returns). Same fields as Ability, all read-only.",
     members: [
       { name: "id", type: "property", documentation: "The ability id.", detail: "string" },
       { name: "name", type: "property", documentation: "The name.", detail: "string" },
@@ -1944,13 +1610,6 @@ const gameTypes = (): ApiItem[] => [
         args: [{ name: "item", type: "Item" }],
         returns: { type: "bool" },
       },
-      {
-        name: "getItem",
-        type: "method",
-        documentation: "Retrieves the item at the given index.",
-        args: [{ name: "index", type: "int" }],
-        returns: { type: "Item" },
-      },
     ],
   },
   {
@@ -1972,19 +1631,6 @@ const gameTypes = (): ApiItem[] => [
         returns: { type: "bool" },
       },
       {
-        name: "releaseCreature",
-        type: "method",
-        documentation: "Releases a creature from the party.",
-        args: [{ name: "creature", type: "Creature" }],
-        returns: { type: "bool" },
-      },
-      {
-        name: "isFull",
-        type: "method",
-        documentation: "Whether the party is full.",
-        returns: { type: "bool" },
-      },
-      {
         name: "swapCreatures",
         type: "method",
         documentation: "Swaps the creatures at two party indices.",
@@ -1996,39 +1642,13 @@ const gameTypes = (): ApiItem[] => [
     ],
   },
   {
-    name: "Player",
-    type: "object",
-    documentation: "The player. Obtained via GetPlayer().",
-    members: [
-      {
-        name: "name",
-        type: "property",
-        documentation: "The player's name (read-only).",
-        detail: "string",
-      },
-      { name: "x", type: "property", documentation: "The player's x position.", detail: "int" },
-      { name: "y", type: "property", documentation: "The player's y position.", detail: "int" },
-    ],
-  },
-  {
     name: "Area",
     type: "object",
     documentation: "A world or battle area. Obtained via BattleState.battlemap.",
     members: [
-      { name: "biome", type: "property", documentation: "The biome of the area.", detail: "Biome" },
       { name: "level", type: "property", documentation: "The level of the area.", detail: "int" },
       { name: "width", type: "property", documentation: "The width of the area.", detail: "int" },
       { name: "height", type: "property", documentation: "The height of the area.", detail: "int" },
-      {
-        name: "getTilesAt",
-        type: "method",
-        documentation: "Returns the tiles at a location.",
-        args: [
-          { name: "x", type: "int" },
-          { name: "y", type: "int" },
-        ],
-        returns: { type: "Tile[]" },
-      },
       {
         name: "setTileLit",
         type: "method",
@@ -2114,27 +1734,11 @@ const gameTypes = (): ApiItem[] => [
       },
       {
         name: "playerSteppedOn",
-        type: "callback",
-        documentation: "Overridable. Called when the player steps on the tile.",
-        args: [{ name: "player", type: "Player" }],
+        type: "method",
+        documentation:
+          "Called by the game when the player steps on the tile; runs the tile script's `onPlayerSteppedOn(self)` hook, which gets no player argument (there is no Player type in Lua; World.player() returns the player's actor handle).",
       },
     ],
-  },
-  {
-    name: "GlobalStore",
-    type: "object",
-    tags: ["utility"],
-    documentation:
-      "A persistent, save-backed key-value store, keyed by name. Read/write arbitrary fields directly (metatable index/newindex). Obtained via GetStore(name).",
-    members: [],
-  },
-  {
-    name: "LocalState",
-    type: "object",
-    tags: ["utility"],
-    documentation:
-      "A dynamic key-value bag for transient local state (metatable index/newindex) — read/write arbitrary fields directly.",
-    members: [],
   },
   {
     name: "GameManager",
@@ -2164,18 +1768,25 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "socketBiogram",
         type: "method",
-        documentation: "Sockets a biogram into an ability.",
+        documentation: "Sockets a stored biogram into one of a creature's abilities.",
         args: [
           { name: "creature", type: "Creature" },
           { name: "ability", type: "AbilityAttack" },
-          { name: "biogram", type: "Biogram" },
+          { name: "biogram", type: "StoredBiogram" },
         ],
+        returns: { type: "bool" },
       },
       {
         name: "unsocketBiogram",
         type: "method",
-        documentation: "Removes a biogram from an ability.",
-        args: [{ name: "attack", type: "AbilityAttack" }],
+        documentation: "Removes a stored biogram from the ability it's socketed in.",
+        args: [{ name: "biogram", type: "StoredBiogram" }],
+      },
+      {
+        name: "getAbilityLibrary",
+        type: "method",
+        documentation: "The ability library the player can train new abilities from.",
+        returns: { type: "AbilityData[]" },
       },
       {
         name: "swapPartyWithBoxed",
@@ -2271,24 +1882,6 @@ const gameTypes = (): ApiItem[] => [
       { name: "numSeen", type: "property", documentation: "Times seen.", detail: "int" },
       { name: "numCaught", type: "property", documentation: "Times caught.", detail: "int" },
       { name: "numDefeated", type: "property", documentation: "Times defeated.", detail: "int" },
-      {
-        name: "highestLevelSeen",
-        type: "property",
-        documentation: "Highest level seen.",
-        detail: "int",
-      },
-      {
-        name: "highestLevelCaught",
-        type: "property",
-        documentation: "Highest level caught.",
-        detail: "int",
-      },
-      {
-        name: "highestLevelDefeated",
-        type: "property",
-        documentation: "Highest level defeated.",
-        detail: "int",
-      },
       {
         name: "stats",
         type: "property",
@@ -2391,11 +1984,11 @@ const battleTypes = (): ApiItem[] => [
         returns: { type: "bool" },
       },
       {
-        name: "findCreatures",
+        name: "isPlayerOwned",
         type: "method",
-        documentation: "Search for creatures within a sphere.",
-        args: [{ name: "shape", type: "Sphere" }],
-        returns: { type: "BattleCreature[]" },
+        documentation: "Whether the creature is on the player's side.",
+        args: [{ name: "creature", type: "BattleCreature" }],
+        returns: { type: "bool" },
       },
       {
         name: "getCatchGuardRating",
@@ -2485,33 +2078,6 @@ const battleTypes = (): ApiItem[] => [
         returns: { type: "bool" },
       },
       {
-        name: "getArenaEffect",
-        type: "method",
-        documentation: "The arena effect at a location, if any.",
-        args: [
-          { name: "x", type: "int" },
-          { name: "y", type: "int" },
-        ],
-        returns: { type: "ArenaEffect" },
-      },
-      {
-        name: "setArenaEffect",
-        type: "method",
-        documentation: "Sets the arena effect at a location.",
-        args: [
-          { name: "x", type: "int" },
-          { name: "y", type: "int" },
-          { name: "effect", type: "ArenaEffect" },
-        ],
-      },
-      {
-        name: "createEntity",
-        type: "method",
-        documentation:
-          "Creates a battle entity from a props table. Recognized keys: name, sprite, description, position (Point), caster (BattleCreature — the owner), script (string).",
-        args: [{ name: "props", type: "table" }],
-      },
-      {
         name: "getRewards",
         type: "method",
         documentation: "The battle rewards (only once the battle is won; otherwise nil).",
@@ -2524,7 +2090,7 @@ const battleTypes = (): ApiItem[] => [
     type: "object",
     tags: ["battle"],
     documentation:
-      "A combat engagement — the context passed to an ability's enact. Construct with Combat.new(caster, castingLocation, targets, attack).",
+      "A combat engagement — the context the game passes to an ability's hooks. Lua can't construct one.",
     members: [
       {
         name: "caster",
@@ -2551,55 +2117,16 @@ const battleTypes = (): ApiItem[] => [
         detail: "AbilityAttack",
       },
       {
-        name: "new",
-        type: "function",
-        documentation: "Constructs a Combat engagement.",
-        args: [
-          { name: "caster", type: "BattleCreature" },
-          { name: "castingLocation", type: "Point" },
-          { name: "targets", type: "BattleCreature[]" },
-          { name: "attack", type: "AbilityAttack" },
-        ],
-        returns: { type: "Combat" },
-      },
-      {
-        name: "addAction",
-        type: "method",
-        documentation: "Adds a combat action (a CombatAction-shaped table) to the engagement.",
-        args: [{ name: "action", type: "CombatAction" }],
-      },
-      {
-        name: "addSpriteAnimation",
-        type: "method",
-        documentation: "Adds a sprite animation at a position.",
-        args: [
-          { name: "position", type: "Point" },
-          { name: "sprite", type: "string" },
-        ],
-      },
-      {
-        name: "addArenaEffect",
-        type: "method",
-        documentation: "Adds an arena effect over a shape.",
-        args: [
-          { name: "position", type: "Point" },
-          { name: "shape", type: "Shape" },
-          { name: "radius", type: "int" },
-          { name: "effect", type: "ArenaEffect" },
-        ],
-      },
-      {
-        name: "addEntity",
+        name: "findCreatures",
         type: "method",
         documentation:
-          "Adds a battle entity from a props table (same keys as BattleState:createEntity).",
-        args: [{ name: "props", type: "table" }],
-      },
-      {
-        name: "getActions",
-        type: "method",
-        documentation: "The combat actions accumulated so far.",
-        returns: { type: "CombatAction[]" },
+          "Living creatures within `radius` tiles of `center` (a creature or a Point), nearest first. `side` is a TargetSelector: SELECT_ALL_FRIENDLY / SELECT_NEARBY_FRIENDLY for the caster's party only, SELECT_ALL_ENEMY / SELECT_NEARBY_ENEMY for its opponents only, or leave it out (or pass a *_FRIENDLY_AND_ENEMY one) for both. A negative radius or a bad center logs an error and returns an empty list.",
+        args: [
+          { name: "center", type: "BattleCreature | Point" },
+          { name: "radius", type: "double" },
+          { name: "side", type: "TargetSelector" },
+        ],
+        returns: { type: "BattleCreature[]" },
       },
     ],
   },
@@ -2746,7 +2273,7 @@ const battleTypes = (): ApiItem[] => [
 
 // ---------------------------------------------------------------------------
 // GUI runtime. Ground truth: LGUI.h (legacy imperative GUI: GUI/Widget/Text)
-// and XGUI.cpp (the XGUI runtime: View/Element and CreateScreen/CloseScreen).
+// and XGUI.cpp (the XGUI runtime: View/GuiElement and CreateScreen/CloseScreen).
 // ---------------------------------------------------------------------------
 
 const guiTypes = (): ApiItem[] => [
@@ -2847,7 +2374,7 @@ const guiTypes = (): ApiItem[] => [
         name: "registerEvent",
         type: "method",
         documentation:
-          'Registers an event handler (e.g. "OnMouseClicked", "OnMouseEntered", "OnMouseExited").',
+          'Registers an event handler (e.g. "OnMouseClicked", "OnMouseEntered", "OnMouseExited"). Call it with `:`; a non-string event name or a non-function callback is a Lua error.',
         args: [
           { name: "event", type: "string" },
           { name: "callback", type: "function" },
@@ -2925,17 +2452,21 @@ const guiTypes = (): ApiItem[] => [
       {
         name: "broadcast",
         type: "method",
-        documentation: "Broadcasts an event on the view.",
-        args: [{ name: "topic", type: "string" }],
+        documentation:
+          "The global Broadcast called on a view: publishes `topic` with any number of values, which reach each Lua listener as its parameters, in order.",
+        args: [
+          { name: "topic", type: "string" },
+          { name: "...", type: "any" },
+        ],
       },
     ],
   },
   {
-    name: "Element",
+    name: "GuiElement",
     type: "object",
     tags: ["xgui", "gui"],
     documentation:
-      "A handle to a single element within an XGUI component, retrieved by the controller.",
+      "A handle to a single element within an XGUI component, retrieved by the controller. Registered as `GuiElement` because the global `Element` is the damage element enum.",
     members: [
       {
         name: "data",
@@ -2984,8 +2515,8 @@ const guiTypes = (): ApiItem[] => [
 ];
 
 // ---------------------------------------------------------------------------
-// Input, rendering, timers, and RNG props. Ground truth: ScriptLibraryInput.h,
-// ScriptLibraryRenderer.h, ScriptLibraryDirector.h, ScriptLibraryRng.h.
+// Input, tasks and game-mode props. Ground truth: ScriptLibraryInput.h,
+// Task.cpp, ScriptLibraryDirector.h.
 // ---------------------------------------------------------------------------
 
 const systemTypes = (): ApiItem[] => [
@@ -2999,20 +2530,6 @@ const systemTypes = (): ApiItem[] => [
         name: "isPressed",
         type: "method",
         documentation: "Whether the binding was pressed this frame.",
-        args: [{ name: "binding", type: "Key" }],
-        returns: { type: "bool" },
-      },
-      {
-        name: "isDown",
-        type: "method",
-        documentation: "Whether the binding is currently held down.",
-        args: [{ name: "binding", type: "Key" }],
-        returns: { type: "bool" },
-      },
-      {
-        name: "isUp",
-        type: "method",
-        documentation: "Whether the binding was released this frame.",
         args: [{ name: "binding", type: "Key" }],
         returns: { type: "bool" },
       },
@@ -3031,7 +2548,7 @@ const systemTypes = (): ApiItem[] => [
     type: "library",
     tags: ["input", "gui"],
     documentation:
-      'Button and key prompts for screens that draw their own (an XGUI screen can use a <Glyph> element instead, which follows the device by itself). A binding is its name ("UI_SELECT", the enum without B_) or a Key/KeyBinding value; an unknown name is a Lua error. Results follow the device and pad family in use when called, so re-read them when the device changes.',
+      'Button and key prompts for screens that draw their own (an XGUI screen can use a <Glyph> element instead, which follows the device by itself). A binding is its name ("UI_SELECT", the enum without B_) or a Key value; an unknown name is a Lua error. Results follow the device and pad family in use when called, so re-read them when the device changes.',
     members: [
       {
         name: "image",
@@ -3054,117 +2571,27 @@ const systemTypes = (): ApiItem[] => [
     ],
   },
   {
-    name: "Renderer",
-    type: "object",
-    tags: ["gui"],
-    documentation: "Low-level renderer passed to custom render hooks (scene scripts).",
-    members: [
-      {
-        name: "width",
-        type: "property",
-        documentation: "The render target width (read-only).",
-        detail: "int",
-      },
-      {
-        name: "text",
-        type: "method",
-        documentation: "Draws text at (x, y), optionally with a color.",
-        args: [
-          { name: "text", type: "string" },
-          { name: "x", type: "int" },
-          { name: "y", type: "int" },
-          { name: "color", type: "FColor" },
-        ],
-      },
-      {
-        name: "box",
-        type: "method",
-        documentation: "Draws a box (filled or outline).",
-        args: [
-          { name: "box", type: "Box" },
-          { name: "color", type: "FColor" },
-          { name: "fill", type: "bool" },
-        ],
-      },
-    ],
-  },
-  {
-    name: "FColor",
-    type: "object",
-    tags: ["gui"],
-    documentation: "An RGBA color for the Renderer. Construct with FColor.new(r, g, b, a).",
-    members: [
-      { name: "r", type: "property", documentation: "Red (0-255).", detail: "int" },
-      { name: "g", type: "property", documentation: "Green (0-255).", detail: "int" },
-      { name: "b", type: "property", documentation: "Blue (0-255).", detail: "int" },
-      { name: "a", type: "property", documentation: "Alpha (0-255).", detail: "int" },
-      {
-        name: "new",
-        type: "function",
-        documentation: "Constructs an FColor.",
-        args: [
-          { name: "r", type: "int" },
-          { name: "g", type: "int" },
-          { name: "b", type: "int" },
-          { name: "a", type: "int" },
-        ],
-        returns: { type: "FColor" },
-      },
-    ],
-  },
-  {
-    name: "Box",
-    type: "object",
-    tags: ["gui"],
-    documentation: "A rectangle for the Renderer. Construct with Box.new(x, y, w, h).",
-    members: [
-      { name: "x", type: "property", documentation: "Left.", detail: "int" },
-      { name: "y", type: "property", documentation: "Top.", detail: "int" },
-      { name: "w", type: "property", documentation: "Width.", detail: "int" },
-      { name: "h", type: "property", documentation: "Height.", detail: "int" },
-      {
-        name: "new",
-        type: "function",
-        documentation: "Constructs a Box.",
-        args: [
-          { name: "x", type: "int" },
-          { name: "y", type: "int" },
-          { name: "w", type: "int" },
-          { name: "h", type: "int" },
-        ],
-        returns: { type: "Box" },
-      },
-    ],
-  },
-  {
-    name: "TimerHandle",
+    name: "Subscription",
     type: "object",
     tags: ["utility"],
-    documentation: "A handle to a running timer, returned by CreateTimer.",
-    members: [{ name: "cancel", type: "method", documentation: "Cancels the timer." }],
-  },
-  {
-    name: "RandomItemProps",
-    type: "object",
-    tags: ["items"],
     documentation:
-      "Props for RNG.GetRandomItem. Construct with RandomItemProps.new(minLevel, maxLevel, biome).",
+      "What MessageBroker.Subscribe returns. The broker holds it weakly: the subscription lasts while Lua keeps this handle, or until sub:cancel(). A dropped handle ends it at the next garbage collection, except when the callback's closure captures the handle itself, which keeps it alive until cancel().",
     members: [
-      { name: "minLevel", type: "property", documentation: "Minimum level.", detail: "int" },
-      { name: "maxLevel", type: "property", documentation: "Maximum level.", detail: "int" },
-      { name: "biome", type: "property", documentation: "The biome.", detail: "Biome" },
       {
-        name: "new",
-        type: "function",
-        documentation: "Constructs RandomItemProps.",
-        args: [
-          { name: "minLevel", type: "int" },
-          { name: "maxLevel", type: "int" },
-          { name: "biome", type: "Biome" },
-        ],
-        returns: { type: "RandomItemProps" },
+        name: "cancel",
+        type: "method",
+        documentation:
+          "Ends the subscription; the callback isn't called again, even by a broadcast already under way. Calling it twice, or from inside the callback, is harmless.",
       },
     ],
+  },
+  {
+    name: "TaskHandle",
+    type: "object",
+    tags: ["utility"],
+    documentation:
+      "What Task.StartTask returns, for Task.CancelTask. It has no fields or methods of its own.",
+    members: [],
   },
   {
     name: "BattleGameModeProps",
@@ -3189,7 +2616,7 @@ const systemTypes = (): ApiItem[] => [
 // registrations across ScriptLibraryGameManager.h, ScriptLibraryBattleManager.h,
 // ScriptLibraryDirector.h, ScriptLibraryAlerts.h, ScriptLibraryAssets.h,
 // ScriptLibraryAnim8.h, ScriptLibraryRng.h, ScriptLibraryAlgorithms.h,
-// ScriptLibraryInput.h, LGUI.h, XGUI.cpp — plus the Lua preludes.
+// ScriptLibraryInput.h, Task.cpp, LGUI.h, XGUI.cpp — plus the Lua prelude.
 // ---------------------------------------------------------------------------
 
 const globals = (): ApiItem[] => [
@@ -3212,22 +2639,6 @@ const globals = (): ApiItem[] => [
     detail: "Party",
   },
   {
-    name: "GetStore",
-    type: "function",
-    tags: ["utility"],
-    documentation: "Returns a persistent, save-backed key-value store for the given name.",
-    args: [{ name: "storeName", type: "string" }],
-    returns: { type: "GlobalStore" },
-    insertText: 'local ${1:store} = GetStore("${2:name}")',
-    detail: "GlobalStore",
-    examples: [
-      {
-        title: "Persist a flag",
-        code: 'local playerStore = GetStore("player")\nplayerStore.hasUnlockedTorch = true\n',
-      },
-    ],
-  },
-  {
     name: "GetGameManager",
     type: "function",
     tags: ["utility"],
@@ -3235,12 +2646,6 @@ const globals = (): ApiItem[] => [
     returns: { type: "GameManager" },
     insertText: "local ${1:gm} = GetGameManager()",
     detail: "GameManager",
-  },
-  {
-    name: "GetPlayer",
-    type: "function",
-    documentation: "Returns the player.",
-    returns: { type: "Player" },
   },
   {
     name: "GetJournal",
@@ -3253,12 +2658,6 @@ const globals = (): ApiItem[] => [
     type: "function",
     documentation: "Returns the player controller (protected game interactions).",
     returns: { type: "PlayerController" },
-  },
-  {
-    name: "GetAbilityLibrary",
-    type: "function",
-    documentation: "Returns the ability library the player can train new abilities from.",
-    returns: { type: "AbilityData[]" },
   },
   {
     name: "GetAbilityById",
@@ -3279,18 +2678,10 @@ const globals = (): ApiItem[] => [
     returns: { type: "Creature" },
   },
   {
-    name: "GetItemById",
-    type: "function",
-    tags: ["items"],
-    documentation: "Returns a fresh item instance for the given id.",
-    args: [{ name: "id", type: "string" }],
-    returns: { type: "Item" },
-  },
-  {
     name: "CreateItem",
     type: "function",
     tags: ["items"],
-    documentation: "Creates a fresh item instance for the given id (same as GetItemById).",
+    documentation: "Creates a fresh item instance for the given id.",
     args: [{ name: "itemId", type: "string" }],
     returns: { type: "Item" },
   },
@@ -3308,30 +2699,6 @@ const globals = (): ApiItem[] => [
     returns: { type: "BattleState" },
     insertText: "local ${1:battle} = GetBattleState()",
     detail: "BattleState",
-  },
-  {
-    name: "IsPlayerOwned",
-    type: "function",
-    tags: ["battle"],
-    documentation: "Whether the creature is owned by the player.",
-    args: [{ name: "creature", type: "BattleCreature" }],
-    returns: { type: "bool" },
-  },
-  {
-    name: "GetNearestEnemy",
-    type: "function",
-    tags: ["battle"],
-    documentation:
-      "Returns the nearest enemy to the active creature and its distance (two return values). Lua-prelude helper (__libcombat.lua).",
-    returns: { type: "BattleCreature" },
-  },
-  {
-    name: "GetNearestFriendly",
-    type: "function",
-    tags: ["battle"],
-    documentation:
-      "Returns the nearest friendly to the active creature and its distance (two return values). Lua-prelude helper (__libcombat.lua).",
-    returns: { type: "BattleCreature" },
   },
   {
     name: "AnimateAbilitySprite",
@@ -3369,8 +2736,12 @@ const globals = (): ApiItem[] => [
     type: "function",
     tags: ["utility"],
     documentation:
-      "Broadcasts a message on a topic with up to 6 arguments (global form of MessageBroker.Broadcast).",
-    args: [{ name: "topic", type: "string" }],
+      "Lua's one publish call (view:broadcast is the same call on a view). Publishes `topic` with any number of values, which reach each Lua listener as its parameters, in order (nils kept); a table arrives as the same table, not a copy. Lua publishes reach Lua listeners only. A listener that errors is logged and the others still run. A non-string topic is a Lua error.",
+    args: [
+      { name: "topic", type: "string" },
+      { name: "...", type: "any" },
+    ],
+    insertText: 'Broadcast("${1:topic}")',
   },
   {
     name: "MessageBroker",
@@ -3382,31 +2753,42 @@ const globals = (): ApiItem[] => [
         name: "Subscribe",
         type: "function",
         documentation:
-          "Subscribes a callback to a topic. Returns a Subscription (keep a reference to stay subscribed).",
+          "Subscribes a callback to a topic; the callback gets the values the publisher sent. Returns a Subscription: keep a reference to stay subscribed, and call its cancel() to stop. A non-string topic or a non-function callback is a Lua error.",
         args: [
           { name: "topic", type: "string" },
           { name: "callback", type: "function" },
         ],
         returns: { type: "Subscription" },
       },
-      {
-        name: "Broadcast",
-        type: "function",
-        documentation: "Broadcasts a message on a topic with up to 6 arguments.",
-        args: [{ name: "topic", type: "string" }],
-      },
     ],
   },
   {
-    name: "CreateTimer",
-    type: "function",
+    name: "Task",
+    type: "library",
     tags: ["utility"],
-    documentation: "Runs a callback after a delay (seconds). Returns a handle you can cancel.",
-    args: [
-      { name: "delay", type: "float" },
-      { name: "callback", type: "function" },
+    documentation:
+      "Coroutine tasks: a function the game resumes across frames, which can wait on a WaitCondition (an animation, a time, or a polled predicate).",
+    members: [
+      {
+        name: "StartTask",
+        type: "function",
+        documentation:
+          "Starts `fn` as a task, passing it `args` if given. Returns a handle for CancelTask.",
+        args: [
+          { name: "fn", type: "function" },
+          { name: "args", type: "any" },
+        ],
+        returns: { type: "TaskHandle" },
+        insertText: "Task.StartTask(${1:fn})",
+      },
+      {
+        name: "CancelTask",
+        type: "function",
+        documentation:
+          "Cancels a running task. Anything other than a handle from StartTask is a Lua error; a task that already finished is ignored.",
+        args: [{ name: "handle", type: "TaskHandle" }],
+      },
     ],
-    returns: { type: "TimerHandle" },
   },
   {
     name: "OpenWindow",
@@ -3428,35 +2810,6 @@ const globals = (): ApiItem[] => [
       { name: "props", type: "BattleGameModeProps" },
     ],
   },
-  {
-    name: "Npc",
-    type: "library",
-    documentation: "NPC / world interaction helpers (dialog and shops).",
-    members: [
-      {
-        name: "CloseDialog",
-        type: "function",
-        documentation: "Closes the current dialog and returns to movement.",
-      },
-      {
-        name: "StartDialog",
-        type: "function",
-        documentation: "Starts a dialog from a dialog-tree table.",
-        args: [{ name: "dialogTree", type: "table" }],
-      },
-      {
-        name: "OpenShopWindow",
-        type: "function",
-        documentation:
-          "Opens a shop window from a stock file, with a shopkeeper name and optional greeting.",
-        args: [
-          { name: "stockfile", type: "string" },
-          { name: "shopkeeperName", type: "string" },
-          { name: "greeting", type: "string" },
-        ],
-      },
-    ],
-  },
   // --- RNG ---
   {
     name: "RNG",
@@ -3467,8 +2820,13 @@ const globals = (): ApiItem[] => [
         name: "GetRandomItem",
         type: "function",
         tags: ["items"],
-        documentation: "Returns a random item for the given props.",
-        args: [{ name: "props", type: "RandomItemProps" }],
+        documentation:
+          "Returns a random item for a level range and biome, or raises a Lua error when no item matches. There's no Biome enum in Lua: `biome` is the game's EBiomeType number (0 FOREST, 1 PLAINS, 2 DESERT, 3 TUNDRA, 4 SWAMP, 5 MOUNTAINS, 6 CAVE, 7 CITY, 8 WATER; worlds-cpp Biome.h).",
+        args: [
+          { name: "minLevel", type: "int" },
+          { name: "maxLevel", type: "int" },
+          { name: "biome", type: "int" },
+        ],
         returns: { type: "Item" },
       },
     ],
@@ -3521,15 +2879,6 @@ const globals = (): ApiItem[] => [
         type: "function",
         documentation: "Shows an error toast.",
         args: [{ name: "message", type: "string" }],
-      },
-      {
-        name: "DisplayInfo",
-        type: "function",
-        documentation: "Shows a titled info dialog.",
-        args: [
-          { name: "title", type: "string" },
-          { name: "message", type: "string" },
-        ],
       },
     ],
   },

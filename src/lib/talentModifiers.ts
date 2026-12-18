@@ -44,8 +44,8 @@ export type ModifierStage = "baseModifiers" | "outgoing" | "incoming";
 // Mirrors `FlagStage` in worlds-cpp CombatTypes.cpp (as of E8-6). Every flag
 // not listed here is a Preflight flag and belongs in `baseModifiers`.
 const OUTGOING_FLAGS = new Set([
-  "SPELL_SCHOOL_CONVERSION",
-  "SPELL_SCHOOL_CONVERSION_DROP_REMAINDER",
+  "ELEMENT_CONVERSION",
+  "ELEMENT_CONVERSION_DROP_REMAINDER",
   "DAMAGE_DONE",
   "HEALING_DONE",
   "EFFECT_DURATION",
@@ -100,8 +100,8 @@ export const SCRIPT_ONLY_FLAGS = new Set([
   "ABILITY_SHAPE",
   "ABILITY_REPEAT_CAST",
   "ABILITY_AUTO_SELECT_ADDITIONAL_TARGETS",
-  "SPELL_SCHOOL_CONVERSION",
-  "SPELL_SCHOOL_CONVERSION_DROP_REMAINDER",
+  "ELEMENT_CONVERSION",
+  "ELEMENT_CONVERSION_DROP_REMAINDER",
   "ABILITY_DISCIPLINE_OVERRIDE",
 ]);
 
@@ -123,7 +123,7 @@ export type CondValueKind =
   | { type: "none" };
 
 const COND_VALUE: Record<string, CondValueKind> = {
-  ELEMENT: { type: "list", from: "spellSchools" },
+  ELEMENT: { type: "list", from: "elements" },
   DISCIPLINE: { type: "list", from: "disciplines" },
   TARGET_RELATION: { type: "list", from: "targetRelations" },
   TRIGGER: { type: "list", from: "combatTriggers" },

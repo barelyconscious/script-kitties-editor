@@ -165,7 +165,7 @@
       "description": "Wet, marshy biome."
     }
   ],
-  "spellSchools": [
+  "elements": [
     {
       "value": "PHYSICAL",
       "description": "Physical damage."

@@ -62,17 +62,18 @@ export function typeStem(type: GameObjectType, id: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Verbatim predecessor default script templates.
+// Default script templates.
 //
-// Copied byte-for-byte (including indentation and the trailing CRLF) from the
-// predecessor editor's DAL: worlds-cpp/editor/dal/src/{abilities,items}.ts. The
-// game's runtime expects these exact shapes, so they are NOT reformatted.
+// The predecessor editor's (worlds-cpp/editor/dal/src/{abilities,items}.ts),
+// with its indentation and trailing CRLF, using the game's current Lua names
+// (e.g. Element). The game's runtime expects these exact shapes, so they are
+// NOT reformatted.
 // ---------------------------------------------------------------------------
 
 export const ABILITY_SCRIPT_TEMPLATE = `return function()
     return {
         actions = {
-            DoDamage(1.0, SpellSchool.PHYSICAL)
+            DoDamage(1.0, Element.PHYSICAL)
         }
     }
 end\r\n`;

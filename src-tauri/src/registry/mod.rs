@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
 // Editor-owned, user-tweakable enums (tags, ability shapes, rarities, biomes,
-// spell schools). Persisted next to editor.conf.json so the values survive
+// elements). Persisted next to editor.conf.json so the values survive
 // restarts. NOT (yet) read by the game — this is the editor's source of truth
 // for the dropdowns; a later step can point the game's Lua at this file.
 const REGISTRY_PATH: &str = "./editor.registry.json";
@@ -34,8 +34,11 @@ pub struct Registry {
     pub rarities: Vec<RegistryEntry>,
     #[serde(default = "default_biomes")]
     pub biomes: Vec<RegistryEntry>,
-    #[serde(default = "default_spell_schools")]
-    pub spell_schools: Vec<RegistryEntry>,
+    /// The game's `Element` enum (damage elements). Files written before the
+    /// game renamed SpellSchool to Element (DEC-104) carry this list as
+    /// `spellSchools`; the alias reads them, and the next save writes `elements`.
+    #[serde(default = "default_elements", alias = "spellSchools")]
+    pub elements: Vec<RegistryEntry>,
     /// Card rarity tiers for gacha draws. Editor-tweakable (unlike `rarities`,
     /// the fixed item tiers) since the gacha tiers are a design knob.
     #[serde(default = "default_creature_rarities")]
@@ -52,8 +55,8 @@ pub struct Registry {
     // registry file (`skip_deserializing` takes the default) and stripped before
     // writing it (`BUILT_IN_KEYS`), so updating a list here after a game enum
     // changes can't be masked by an older saved file. They still serialize to
-    // the frontend. The older read-only lists (shapes, rarities, biomes, spell
-    // schools) predate this and are still persisted.
+    // the frontend. The older read-only lists (shapes, rarities, biomes,
+    // elements) predate this and are still persisted.
     /// `CombatMod` (worlds-cpp CombatLuaRegistration.cpp).
     #[serde(skip_deserializing, default = "default_combat_mods")]
     pub combat_mods: Vec<RegistryEntry>,
@@ -146,7 +149,7 @@ fn default_registry() -> Registry {
         ability_shapes: default_ability_shapes(),
         rarities: default_rarities(),
         biomes: default_biomes(),
-        spell_schools: default_spell_schools(),
+        elements: default_elements(),
         creature_rarities: default_creature_rarities(),
         surfaces: default_surfaces(),
         combat_mods: default_combat_mods(),
@@ -225,7 +228,7 @@ fn default_biomes() -> Vec<RegistryEntry> {
     ]
 }
 
-fn default_spell_schools() -> Vec<RegistryEntry> {
+fn default_elements() -> Vec<RegistryEntry> {
     vec![
         entry("PHYSICAL", "Physical damage."),
         entry("FIRE", "Fire damage."),
@@ -274,8 +277,8 @@ fn default_combat_mods() -> Vec<RegistryEntry> {
         entry("CREATURE_STAT", "A creature stat; pick the stat (Preflight)."),
         entry("CREATURE_RESTRAINT_CAST_ABILITY", "Blocks matching abilities."),
         entry("CREATURE_RESTRAINT_MOVEMENT", "Blocks movement."),
-        entry("SPELL_SCHOOL_CONVERSION", "Element conversion; needs from/to, so script only."),
-        entry("SPELL_SCHOOL_CONVERSION_DROP_REMAINDER", "Element conversion; script only."),
+        entry("ELEMENT_CONVERSION", "Element conversion; needs from/to, so script only."),
+        entry("ELEMENT_CONVERSION_DROP_REMAINDER", "Element conversion; script only."),
         entry("DAMAGE_DONE", "Damage dealt (outgoing)."),
         entry("DAMAGE_TAKEN", "Damage taken (incoming)."),
         entry("HEALING_DONE", "Healing dealt (outgoing)."),
@@ -389,5 +392,17 @@ mod tests {
         // The frontend still gets them.
         let sent = serde_json::to_value(&registry).unwrap();
         assert_eq!(sent["modScales"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn an_old_spell_schools_list_loads_as_elements() {
+        let saved = r#"{"spellSchools":[{"value":"FIRE","description":"Hot."}]}"#;
+        let registry: Registry = serde_json::from_str(saved).unwrap();
+        assert_eq!(registry.elements.len(), 1);
+        assert_eq!(registry.elements[0].description, "Hot.");
+
+        let written = to_pretty(&registry).unwrap();
+        assert!(written.contains("\"elements\""));
+        assert!(!written.contains("spellSchools"));
     }
 }

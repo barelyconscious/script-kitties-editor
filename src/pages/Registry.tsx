@@ -51,8 +51,8 @@ const SECTIONS: { key: RegistryEnumKey; title: string; blurb: string; readOnly?:
     readOnly: true,
   },
   {
-    key: "spellSchools",
-    title: "Spell Schools",
+    key: "elements",
+    title: "Elements",
     blurb: "Referenced by Lua scripts. Fixed by the game.",
     readOnly: true,
   },
@@ -79,7 +79,7 @@ const SECTIONS: { key: RegistryEnumKey; title: string; blurb: string; readOnly?:
 
 /**
  * The Registry tool: edit the tweakable enums (tags, ability shapes, rarities,
- * biomes, spell schools) that drive the editor's dropdowns. Values + descriptions
+ * biomes, elements) that drive the editor's dropdowns. Values + descriptions
  * are persisted in an editor-owned config file (editor.registry.json) via the
  * backend. Editing here updates every form's dropdown live on save.
  */

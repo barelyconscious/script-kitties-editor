@@ -117,7 +117,7 @@ A node carries three game-facing fields, edited in the inspector:
 
 Every enum option comes from the Registry (`combatMods`, `modScales`,
 `modConditions`, `disciplines`, `creatureStats`, `targetRelations`,
-`combatTriggers`, `condSubjects`, plus `spellSchools` and `combatTags`), seeded
+`combatTriggers`, `condSubjects`, plus `elements` and `combatTags`), seeded
 with the names the game's Lua enums register. The eight talent lists are built
 in: shown read-only, never read from or written to `editor.registry.json`, so a
 saved file can't mask an update. Values are stored as names, never numbers. Tag

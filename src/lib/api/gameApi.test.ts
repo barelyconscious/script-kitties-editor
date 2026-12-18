@@ -44,7 +44,6 @@ describe("GAME_API well-formedness", () => {
     // Member names may repeat only as deliberate overloads. We pin the known
     // ones so an accidental copy-paste duplicate elsewhere is caught.
     const allowedOverloads = new Set([
-      "Creature.removeEffect",
       "BattleState.isFriendly",
       "Area.isTileBlocked",
       "GameManager.swapCreatures",
@@ -88,12 +87,6 @@ describe("GAME_API merged surface coverage", () => {
     expect(top("GetParty")).toBeDefined();
   });
 
-  it("includes GetStore (in both) with its worked example preserved", () => {
-    const store = top("GetStore");
-    expect(store?.examples?.length).toBeGreaterThan(0);
-    expect(store?.insertText).toBeDefined();
-  });
-
   // Combat / battle surface, reconciled into Combat and BattleState.
   it("exposes combat.caster as a member of Combat", () => {
     const caster = member("Combat", "caster");
@@ -101,8 +94,8 @@ describe("GAME_API merged surface coverage", () => {
     expect(caster?.detail).toBe("BattleCreature");
   });
 
-  it("exposes battle:findCreatures as a member of BattleState", () => {
-    const find = member("BattleState", "findCreatures");
+  it("exposes combat:findCreatures as a member of Combat", () => {
+    const find = member("Combat", "findCreatures");
     expect(find).toBeDefined();
     expect(find?.returns?.type).toBe("BattleCreature[]");
   });
@@ -121,29 +114,19 @@ describe("GAME_API merged surface coverage", () => {
       "APPLY_EFFECT",
       "REMOVE_EFFECT",
       "MOVE",
-      "SPRITE_ANIMATION",
-      "SET_ARENA_EFFECT",
-      "CREATE_ENTITY",
+      "MODIFY_AP",
+      "SHIELD",
     ]) {
       expect(values).toContain(v);
     }
   });
 
-  it("includes the full SpellSchool enum values", () => {
-    const dt = top("SpellSchool");
+  it("includes the full Element enum values", () => {
+    const dt = top("Element");
     const values = (dt?.members ?? []).map((m) => m.name);
     for (const v of ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "SHADOW"]) {
       expect(values).toContain(v);
     }
-  });
-
-  it("includes ArenaEffects (only in CompletionProvider) with its members", () => {
-    const ae = top("ArenaEffects");
-    expect(ae).toBeDefined();
-    const values = (ae?.members ?? []).map((m) => m.name);
-    expect(values).toContain("frozen");
-    expect(values).toContain("burning");
-    expect(values).toContain("electrified");
   });
 
   // Lua language surface (only in CompletionProvider).
@@ -264,5 +247,111 @@ describe("GAME_API step 3 input surface (ScriptLibraryInput.h)", () => {
     expect(top("Glyph")?.type).toBe("library");
     expect(member("Glyph", "image")?.returns?.type).toBe("string?");
     expect(member("Glyph", "text")?.returns?.type).toBe("string");
+  });
+});
+
+// Combat sprint 16b's Lua API cleanup (worlds-cpp E20-2..E20-6, E19-6 / DEC-104,
+// DEC-107, DEC-115). Names the game stopped registering stay out of the
+// catalogue, so completion never offers one that fails the game's LuaGuardTest.
+describe("GAME_API after the E20 / E19-6 Lua API cleanup", () => {
+  it("drops the top-level names the game no longer registers", () => {
+    for (const name of [
+      "SpellSchool",
+      "ArenaEffects",
+      "ArenaEffect",
+      "Biome",
+      "KeyBinding",
+      "Player",
+      "GlobalStore",
+      "LocalState",
+      "Renderer",
+      "FColor",
+      "Box",
+      "TimerHandle",
+      "RandomItemProps",
+      "GetStore",
+      "GetPlayer",
+      "GetAbilityLibrary",
+      "GetItemById",
+      "IsPlayerOwned",
+      "GetNearestEnemy",
+      "GetNearestFriendly",
+      "CreateTimer",
+      "Npc",
+    ]) {
+      expect(top(name), name).toBeUndefined();
+    }
+  });
+
+  it("drops the members the game no longer registers", () => {
+    const gone: [string, string][] = [
+      ["CombatAction", "SET_ARENA_EFFECT"],
+      ["CombatAction", "SPRITE_ANIMATION"],
+      ["CombatAction", "CREATE_ENTITY"],
+      ["CombatAction", "spellSchool"],
+      ["Creature", "attacks"],
+      ["Creature", "levelUpExp"],
+      ["Creature", "applyEffect"],
+      ["Creature", "removeEffect"],
+      ["Creature", "takeDamage"],
+      ["Creature", "takeHealing"],
+      ["BattleCreature", "attacks"],
+      ["BattleCreature", "takeDamage"],
+      ["BattleCreature", "explicitlyTakeDamage"],
+      ["BattleCreature", "explicitlySetPosition"],
+      ["CreatureEffect", "duration"],
+      ["Inventory", "getItem"],
+      ["Party", "releaseCreature"],
+      ["Party", "isFull"],
+      ["Area", "biome"],
+      ["Area", "getTilesAt"],
+      ["CreatureEntry", "highestLevelSeen"],
+      ["BattleState", "findCreatures"],
+      ["BattleState", "getArenaEffect"],
+      ["BattleState", "setArenaEffect"],
+      ["BattleState", "createEntity"],
+      ["Combat", "new"],
+      ["Combat", "addAction"],
+      ["Combat", "addArenaEffect"],
+      ["Combat", "addEntity"],
+      ["Combat", "getActions"],
+      ["Input", "isDown"],
+      ["Input", "isUp"],
+      ["MessageBroker", "Broadcast"],
+      ["Alert", "DisplayInfo"],
+    ];
+    for (const [parent, name] of gone) {
+      expect(member(parent, name), `${parent}.${name}`).toBeUndefined();
+    }
+  });
+
+  it("uses the Element names (DEC-104)", () => {
+    expect(member("Element", "FIRE")?.insertText).toBe("Element.FIRE");
+    expect(member("CombatAction", "element")?.detail).toBe("Element");
+    // The XGUI element handle is GuiElement, since the global Element is the enum.
+    expect(top("GuiElement")?.type).toBe("object");
+    expect(top("Element")?.type).toBe("enum");
+  });
+
+  it("lists the canonical names DEC-107 kept", () => {
+    expect(member("BattleCreature", "abilities")?.detail).toBe("AbilityAttack[]");
+    expect(member("Creature", "abilities")).toBeDefined();
+    expect(member("BattleState", "isPlayerOwned")?.returns?.type).toBe("bool");
+    expect(member("GameManager", "getAbilityLibrary")?.returns?.type).toBe("AbilityData[]");
+    expect(top("CreateItem")).toBeDefined();
+  });
+
+  it("documents one variadic publish call and a cancellable Subscription", () => {
+    const broadcastArgs = top("Broadcast")?.args?.map((a) => a.name);
+    expect(broadcastArgs).toEqual(["topic", "..."]);
+    expect(member("View", "broadcast")?.args?.map((a) => a.name)).toEqual(["topic", "..."]);
+    expect(member("MessageBroker", "Subscribe")?.returns?.type).toBe("Subscription");
+    expect(member("Subscription", "cancel")?.type).toBe("method");
+  });
+
+  it("lists the Task library and its handle", () => {
+    expect(member("Task", "StartTask")?.returns?.type).toBe("TaskHandle");
+    expect(member("Task", "CancelTask")).toBeDefined();
+    expect(top("TaskHandle")?.type).toBe("object");
   });
 });

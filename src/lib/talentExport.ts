@@ -76,7 +76,7 @@ export type TalentEnums = Pick<
   | "targetRelations"
   | "combatTriggers"
   | "condSubjects"
-  | "spellSchools"
+  | "elements"
   | "combatTags"
 >;
 

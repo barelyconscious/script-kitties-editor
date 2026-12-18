@@ -11,7 +11,7 @@ import {
 
 /**
  * The editor's source of truth for tweakable enums (tags, ability shapes,
- * rarities, biomes, damage types). Persisted by the backend in an editor-owned
+ * rarities, biomes, elements). Persisted by the backend in an editor-owned
  * config file (editor.registry.json) — see src-tauri/src/registry. The forms'
  * dropdowns read their options FROM here, so editing the Registry tab changes
  * them everywhere.
@@ -28,7 +28,8 @@ export type Registry = {
   abilityShapes: RegistryEntry[];
   rarities: RegistryEntry[];
   biomes: RegistryEntry[];
-  spellSchools: RegistryEntry[];
+  /** The game's `Element` enum (damage elements). */
+  elements: RegistryEntry[];
   /** Card rarity tiers for gacha draws (editable, unlike `rarities`). */
   creatureRarities: RegistryEntry[];
   /** Arena-surface kinds (uppercase tokens) chosen when authoring a surface. */
@@ -93,7 +94,7 @@ export const DEFAULT_REGISTRY: Registry = {
   abilityShapes: ["POINT", "SPHERE", "CONE", "SELF"].map(v),
   rarities: ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "UNIQUE"].map(v),
   biomes: ["DESERT", "FOREST", "MOUNTAINS", "PLAINS", "SWAMP"].map(v),
-  spellSchools: ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "SHADOW"].map(v),
+  elements: ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "SHADOW"].map(v),
   creatureRarities: ["COMMON", "UNCOMMON", "RARE", "MYTHIC"].map(v),
   surfaces: ["BURNING", "WET", "ELECTRIFIED", "POISONED", "FROZEN"].map(v),
   combatMods: [
@@ -109,8 +110,8 @@ export const DEFAULT_REGISTRY: Registry = {
     "CREATURE_STAT",
     "CREATURE_RESTRAINT_CAST_ABILITY",
     "CREATURE_RESTRAINT_MOVEMENT",
-    "SPELL_SCHOOL_CONVERSION",
-    "SPELL_SCHOOL_CONVERSION_DROP_REMAINDER",
+    "ELEMENT_CONVERSION",
+    "ELEMENT_CONVERSION_DROP_REMAINDER",
     "DAMAGE_DONE",
     "DAMAGE_TAKEN",
     "HEALING_DONE",

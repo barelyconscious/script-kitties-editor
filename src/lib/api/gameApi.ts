@@ -655,7 +655,8 @@ const enums = (): ApiItem[] => [
       {
         name: "amount",
         type: "property",
-        documentation: "The amount (damage/healing, the AP change for MODIFY_AP, or the shield points for SHIELD).",
+        documentation:
+          "The amount (damage/healing, the AP change for MODIFY_AP, or the shield points for SHIELD).",
         detail: "double",
       },
       {
@@ -696,13 +697,15 @@ const enums = (): ApiItem[] => [
       {
         name: "duration",
         type: "property",
-        documentation: "The effect duration, in turns. SHIELD: how many of the target's turn starts the shield lasts; leave it out for the whole battle.",
+        documentation:
+          "The effect duration, in turns. SHIELD: how many of the target's turn starts the shield lasts; leave it out for the whole battle.",
         detail: "int",
       },
       {
         name: "cap",
         type: "property",
-        documentation: "SHIELD: the pool total this shield won't raise the target's shield past. Leave it out for no cap.",
+        documentation:
+          "SHIELD: the pool total this shield won't raise the target's shield past. Leave it out for no cap.",
         detail: "double",
       },
       {
@@ -979,7 +982,7 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "name",
         type: "property",
-        documentation: "The name of the creature.",
+        documentation: "The name of the creature (writing anything but a string is an error).",
         detail: "string",
       },
       {
@@ -997,7 +1000,7 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "level",
         type: "property",
-        documentation: "The level of the creature.",
+        documentation: "The level of the creature (writing anything but a number is an error).",
         detail: "int",
       },
       {
@@ -1013,28 +1016,67 @@ const gameTypes = (): ApiItem[] => [
         detail: "int",
       },
       {
-        name: "stats",
+        name: "species",
         type: "property",
-        documentation: "The stats of the creature.",
-        detail: "CreatureStats",
+        documentation: "The creature's species id (read-only).",
+        detail: "string",
       },
       {
-        name: "effects",
+        name: "stats",
         type: "property",
-        documentation: "The effects on the creature.",
-        detail: "CreatureEffect[]",
+        documentation: "The stats of the creature (read-only; they change through the game).",
+        detail: "CreatureStats",
       },
       {
         name: "abilities",
         type: "property",
-        documentation: "The creature's ability attacks.",
+        documentation:
+          "The creature's four ability slots, a read-only list view: `#`, `[i]` (1-based; an AbilityAttack, or nil for an empty slot) and `ipairs` work, writing an element is an error. It changes only through learnAbility and unlearnAbility.",
         detail: "AbilityAttack[]",
+      },
+      {
+        name: "learnAbility",
+        type: "method",
+        documentation:
+          "Learns an ability into a slot. With `slot` (1 to 4) it must name an empty slot, or it's an error naming the ability already there; without it the ability goes in the first empty slot, and with none empty it logs and does nothing. An unknown ability is an error.",
+        args: [
+          { name: "ability", type: "AbilityData" },
+          { name: "slot", type: "int?" },
+        ],
+      },
+      {
+        name: "unlearnAbility",
+        type: "method",
+        documentation:
+          "Forgets one of the creature's ability attacks; the abilities below move up a slot.",
+        args: [{ name: "attack", type: "AbilityAttack" }],
       },
       {
         name: "charms",
         type: "property",
         documentation: "The creature's equipped charms (read-only).",
         detail: "Charm[]",
+      },
+      {
+        name: "computedStats",
+        type: "property",
+        documentation:
+          "The creature's stats as battle computes them (a new copy each read, so writing to it changes nothing; read-only).",
+        detail: "CreatureStats",
+      },
+      {
+        name: "getBond",
+        type: "method",
+        documentation:
+          "A fresh snapshot of the creature's bond: { level, points, nextThreshold, toNext }. nextThreshold and toNext are nil at the top level. Writing to the table changes nothing.",
+        returns: { type: "table" },
+      },
+      {
+        name: "raiseBondLevel",
+        type: "method",
+        documentation:
+          "Raises the bond one level (sets its points to the next threshold). Returns true when it went up, false at the top level. Call it with `:` (creature:raiseBondLevel()).",
+        returns: { type: "bool" },
       },
     ],
   },
@@ -1140,33 +1182,43 @@ const gameTypes = (): ApiItem[] => [
     documentation:
       "An item. Supports dynamic extra properties (metatable index/newindex), so scripts may read/write custom fields beyond those below.",
     members: [
-      { name: "id", type: "property", documentation: "The item id.", detail: "string" },
-      { name: "name", type: "property", documentation: "The name of the item.", detail: "string" },
+      { name: "id", type: "property", documentation: "The item id (read-only).", detail: "string" },
+      {
+        name: "name",
+        type: "property",
+        documentation: "The name of the item (read-only).",
+        detail: "string",
+      },
       {
         name: "sprite",
         type: "property",
-        documentation: "The sprite of the item.",
+        documentation: "The sprite of the item (read-only).",
         detail: "string",
       },
       {
         name: "description",
         type: "property",
-        documentation: "The description of the item.",
+        documentation: "The description of the item (read-only).",
         detail: "string",
       },
       {
         name: "rarity",
         type: "property",
-        documentation: "The rarity of the item.",
+        documentation: "The rarity of the item (read-only).",
         detail: "ItemRarity",
       },
       {
         name: "stackSize",
         type: "property",
-        documentation: "The stack size of the item.",
+        documentation: "The stack size of the item (read-only).",
         detail: "int",
       },
-      { name: "value", type: "property", documentation: "The value of the item.", detail: "int" },
+      {
+        name: "value",
+        type: "property",
+        documentation: "The value of the item (read-only).",
+        detail: "int",
+      },
       {
         name: "hasTag",
         type: "method",
@@ -1187,18 +1239,28 @@ const gameTypes = (): ApiItem[] => [
     type: "object",
     documentation: "A charm that can be equipped on a creature to modify its stats.",
     members: [
-      { name: "id", type: "property", documentation: "The charm id.", detail: "string" },
-      { name: "name", type: "property", documentation: "The name of the charm.", detail: "string" },
+      {
+        name: "id",
+        type: "property",
+        documentation: "The charm id (read-only).",
+        detail: "string",
+      },
+      {
+        name: "name",
+        type: "property",
+        documentation: "The name of the charm (read-only).",
+        detail: "string",
+      },
       {
         name: "description",
         type: "property",
-        documentation: "The description of the charm.",
+        documentation: "The description of the charm (read-only).",
         detail: "string",
       },
       {
         name: "stats",
         type: "property",
-        documentation: "The stat modifiers of the charm.",
+        documentation: "The stat modifiers of the charm (read-only).",
         detail: "CreatureStats",
       },
       {
@@ -1219,19 +1281,19 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "name",
         type: "property",
-        documentation: "The name of the effect.",
+        documentation: "The name of the effect (read-only).",
         detail: "string",
       },
       {
         name: "sprite",
         type: "property",
-        documentation: "The sprite of the effect.",
+        documentation: "The sprite of the effect (read-only).",
         detail: "string",
       },
       {
         name: "description",
         type: "property",
-        documentation: "The description of the effect.",
+        documentation: "The description of the effect (read-only).",
         detail: "string",
       },
       {
@@ -1303,42 +1365,52 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "name",
         type: "property",
-        documentation: "The name of the ability.",
+        documentation: "The name of the ability (read-only).",
         detail: "string",
       },
       {
         name: "sprite",
         type: "property",
-        documentation: "The sprite of the ability.",
+        documentation: "The sprite of the ability (read-only).",
         detail: "string",
       },
       {
         name: "description",
         type: "property",
-        documentation: "The description of the ability.",
+        documentation: "The description of the ability (read-only).",
         detail: "string",
       },
       {
         name: "shape",
         type: "property",
-        documentation: "The targeting shape (an AbilityShape enum).",
+        documentation: "The targeting shape (an AbilityShape enum) (read-only).",
         detail: "AbilityShape",
       },
       {
         name: "tags",
         type: "property",
-        documentation: "The tags of the ability.",
+        documentation: "The tags of the ability (read-only).",
         detail: "string[]",
       },
       {
         name: "maxTargets",
         type: "property",
-        documentation: "The max number of targets.",
+        documentation: "The max number of targets (read-only).",
         detail: "int",
       },
-      { name: "range", type: "property", documentation: "The range.", detail: "int" },
-      { name: "radius", type: "property", documentation: "The area radius.", detail: "int" },
-      { name: "cost", type: "property", documentation: "The action-point cost.", detail: "int" },
+      { name: "range", type: "property", documentation: "The range (read-only).", detail: "int" },
+      {
+        name: "radius",
+        type: "property",
+        documentation: "The area radius (read-only).",
+        detail: "int",
+      },
+      {
+        name: "cost",
+        type: "property",
+        documentation: "The action-point cost (read-only).",
+        detail: "int",
+      },
       {
         name: "hasTag",
         type: "method",
@@ -1400,25 +1472,26 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "name",
         type: "property",
-        documentation: "The name of the biogram.",
+        documentation: "The name of the biogram (read-only).",
         detail: "string",
       },
       {
         name: "sprite",
         type: "property",
-        documentation: "The sprite of the biogram.",
+        documentation: "The sprite of the biogram (read-only).",
         detail: "string",
       },
       {
         name: "description",
         type: "property",
-        documentation: "The description of the biogram.",
+        documentation: "The description of the biogram (read-only).",
         detail: "string",
       },
       {
         name: "tags",
         type: "property",
-        documentation: "The tags of the biogram (biograms.json). They decide which abilities it fits only when its script has no `requires` block.",
+        documentation:
+          "The tags of the biogram (biograms.json). They decide which abilities it fits only when its script has no `requires` block.",
         detail: "string[]",
       },
       {
@@ -1550,13 +1623,13 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "ability",
         type: "property",
-        documentation: "The underlying ability.",
+        documentation: "The underlying ability (read-only).",
         detail: "Ability",
       },
       {
         name: "biogram",
         type: "property",
-        documentation: "The socketed biogram.",
+        documentation: "The socketed biogram (read-only).",
         detail: "Biogram",
       },
       {
@@ -1569,7 +1642,8 @@ const gameTypes = (): ApiItem[] => [
       {
         name: "acceptsBiogram",
         type: "method",
-        documentation: "Whether the attack accepts the given biogram (StoredBiogram or Biogram). The biogram script's `requires = { anyTags = { ... } }` lists tags the ability needs one of and `excludes = { anyTags = { ... } }` tags it must not carry; without `requires`, the biogram fits abilities sharing one of its tags. A malformed `requires` or `excludes` fits nothing and warns at load.",
+        documentation:
+          "Whether the attack accepts the given biogram (StoredBiogram or Biogram). The biogram script's `requires = { anyTags = { ... } }` lists tags the ability needs one of and `excludes = { anyTags = { ... } }` tags it must not carry; without `requires`, the biogram fits abilities sharing one of its tags. A malformed `requires` or `excludes` fits nothing and warns at load.",
         args: [{ name: "biogram", type: "Biogram" }],
         returns: { type: "bool" },
       },
@@ -1589,10 +1663,30 @@ const gameTypes = (): ApiItem[] => [
         detail: "int",
       },
       {
+        name: "bytes",
+        type: "property",
+        documentation: "The player's bytes (the Kittypacks currency).",
+        detail: "int",
+      },
+      {
         name: "items",
         type: "property",
         documentation: "The items in the inventory (read-only).",
         detail: "Item[]",
+      },
+      {
+        name: "kittypacks",
+        type: "property",
+        documentation:
+          'The Kittypacks the player owns, a live read-only list view: `#`, `[i]` (1-based) and `ipairs` work, writing an element is an error. A screen binds it directly (`items="{$.bag.kittypacks}"`).',
+        detail: "Kittypack[]",
+      },
+      {
+        name: "drawCollection",
+        type: "property",
+        documentation:
+          "The cards drawn from Kittypacks and not yet redeemed, a live read-only list view.",
+        detail: "KittypackDrawItem[]",
       },
       {
         name: "swapItems",
@@ -1766,6 +1860,13 @@ const gameTypes = (): ApiItem[] => [
         detail: "Charm[]",
       },
       {
+        name: "currentPull",
+        type: "property",
+        documentation:
+          "The Kittypack being opened, or nil when none is (read-only). The world controller (GetController()) opens one (openKittypack), draws its cards (drawCard) and accepts them (acceptDrawResults); getCurrentPull returns the same pull.",
+        detail: "KittypackPull",
+      },
+      {
         name: "socketBiogram",
         type: "method",
         documentation: "Sockets a stored biogram into one of a creature's abilities.",
@@ -1829,6 +1930,134 @@ const gameTypes = (): ApiItem[] => [
         documentation: "Releases a creature (from party or storage).",
         args: [{ name: "creature", type: "Creature" }],
         returns: { type: "bool" },
+      },
+    ],
+  },
+  {
+    name: "Kittypack",
+    type: "object",
+    tags: ["items"],
+    documentation:
+      "A Kittypack the shop sells or the player owns (Inventory.kittypacks). Writing a field touches only that pack, so a bound screen re-reads it.",
+    members: [
+      { name: "id", type: "property", documentation: "The pack id.", detail: "string" },
+      { name: "name", type: "property", documentation: "The pack's name.", detail: "string" },
+      {
+        name: "description",
+        type: "property",
+        documentation: "The pack's description.",
+        detail: "string",
+      },
+      { name: "sprite", type: "property", documentation: "The pack's sprite.", detail: "string" },
+      { name: "cost", type: "property", documentation: "The pack's cost.", detail: "int" },
+    ],
+  },
+  {
+    name: "KittypackDrawItem",
+    type: "object",
+    tags: ["items"],
+    documentation:
+      "A card drawn from a Kittypack (Inventory.drawCollection, KittypackPull.results).",
+    members: [
+      {
+        name: "id",
+        type: "property",
+        documentation: "The card's id (read-only).",
+        detail: "string",
+      },
+      {
+        name: "name",
+        type: "property",
+        documentation: "The card's name (read-only).",
+        detail: "string",
+      },
+      {
+        name: "sprite",
+        type: "property",
+        documentation: "The card's sprite (read-only).",
+        detail: "string",
+      },
+      {
+        name: "description",
+        type: "property",
+        documentation: "The card's description (read-only).",
+        detail: "string",
+      },
+      {
+        name: "type",
+        type: "property",
+        documentation: 'What the card is: "ABILITY", "BIOGRAM", "CREATURE" or "" (read-only).',
+        detail: "string",
+      },
+    ],
+  },
+  {
+    name: "KittypackPull",
+    type: "object",
+    tags: ["items"],
+    documentation: "The Kittypack being opened (GameManager.currentPull).",
+    members: [
+      {
+        name: "results",
+        type: "property",
+        documentation:
+          "One place per card, a read-only list view: a KittypackDrawItem once drawn, nil before.",
+        detail: "KittypackDrawItem[]",
+      },
+      {
+        name: "allDrawn",
+        type: "property",
+        documentation: "Whether every card has been drawn (read-only).",
+        detail: "bool",
+      },
+    ],
+  },
+  {
+    name: "SaveData",
+    type: "object",
+    tags: ["utility"],
+    documentation: "One save file, as the save selector lists it (read-only).",
+    members: [
+      { name: "saveName", type: "property", documentation: "The save's name.", detail: "string" },
+      {
+        name: "created",
+        type: "property",
+        documentation: "When it was created.",
+        detail: "string",
+      },
+      {
+        name: "lastModified",
+        type: "property",
+        documentation: "When it was last saved.",
+        detail: "string",
+      },
+      {
+        name: "playTime",
+        type: "property",
+        documentation: "Play time, in seconds.",
+        detail: "int",
+      },
+      {
+        name: "path",
+        type: "property",
+        documentation: "The save's file path, which tells saves apart (a List's key).",
+        detail: "string",
+      },
+    ],
+  },
+  {
+    name: "SaveController",
+    type: "object",
+    tags: ["utility"],
+    documentation:
+      "What GetController() returns outside battle and the world (the title and save screens).",
+    members: [
+      {
+        name: "listSaves",
+        type: "function",
+        documentation:
+          "The save list, newest first, read again from the save folder: a live read-only list view of the game's held list (`#`, `[i]`, `ipairs`; writing an element is an error). Called with a dot: con.listSaves().",
+        returns: { type: "SaveData[]" },
       },
     ],
   },
@@ -2267,6 +2496,53 @@ const battleTypes = (): ApiItem[] => [
           { name: "cost", type: "int" },
         ],
       },
+      {
+        name: "buyKittypack",
+        type: "method",
+        documentation: "World only. Buys a Kittypack from the shop by its id.",
+        args: [{ name: "kittypackId", type: "string" }],
+      },
+      {
+        name: "getCurrentPull",
+        type: "method",
+        documentation:
+          "World only. The Kittypack being opened (GameManager.currentPull), or nil when none is.",
+        returns: { type: "KittypackPull?" },
+      },
+      {
+        name: "openKittypack",
+        type: "method",
+        documentation: "World only. Opens an owned Kittypack and returns its pull.",
+        args: [{ name: "pack", type: "Kittypack" }],
+        returns: { type: "KittypackPull" },
+      },
+      {
+        name: "drawCard",
+        type: "method",
+        documentation:
+          "World only. Draws the card at a place in the current pull, updating the pull in place, and returns it.",
+        args: [{ name: "slotNumber", type: "int" }],
+        returns: { type: "KittypackDrawItem" },
+      },
+      {
+        name: "isAllResultsPulled",
+        type: "method",
+        documentation:
+          "World only. Whether every card of the current pull is drawn (true when there's no pull).",
+        returns: { type: "bool" },
+      },
+      {
+        name: "acceptDrawResults",
+        type: "method",
+        documentation:
+          "World only. Takes the drawn cards into the bag's draw collection and ends the pull.",
+      },
+      {
+        name: "redeemCard",
+        type: "method",
+        documentation: "World only. Redeems a card from the draw collection.",
+        args: [{ name: "drawItem", type: "KittypackDrawItem" }],
+      },
     ],
   },
 ];
@@ -2421,8 +2697,9 @@ const guiTypes = (): ApiItem[] => [
       {
         name: "setModel",
         type: "method",
-        documentation: "Replaces the view's data model.",
-        args: [{ name: "model", type: "table" }],
+        documentation:
+          "Replaces the view's data model; nil for no model. Bindings re-read on the next pass.",
+        args: [{ name: "model", type: "table?" }],
       },
       {
         name: "getModel",
@@ -2433,21 +2710,27 @@ const guiTypes = (): ApiItem[] => [
       {
         name: "getScope",
         type: "method",
-        documentation: "Returns the model table published under a named scope (or nil).",
+        documentation:
+          'Returns the model table published under a named scope ("$super", a named view\'s), or nil.',
         args: [{ name: "scopeName", type: "string" }],
-        returns: { type: "table" },
+        returns: { type: "table?" },
       },
       {
-        name: "getState",
+        name: "patch",
         type: "method",
-        documentation: "Returns the view's mutable state table.",
-        returns: { type: "table" },
-      },
-      {
-        name: "setState",
-        type: "method",
-        documentation: "Shallow-merges the given overrides into the view state.",
+        documentation:
+          "Merges the table's top-level keys into the model (an array replaces the old one whole), then re-reads what binds to it on the next pass.",
         args: [{ name: "overrides", type: "table" }],
+      },
+      {
+        name: "registerEvent",
+        type: "method",
+        documentation:
+          "Subscribes to a topic on the global message bus (engine topics, and siblings that broadcast). For a screen's own events, prefer on/dispatch.",
+        args: [
+          { name: "topic", type: "string" },
+          { name: "fn", type: "function" },
+        ],
       },
       {
         name: "broadcast",
@@ -2459,6 +2742,34 @@ const guiTypes = (): ApiItem[] => [
           { name: "...", type: "any" },
         ],
       },
+      {
+        name: "on",
+        type: "method",
+        documentation:
+          "Listens for a screen event `name` sent by view:dispatch from this view or one inside it. Listeners run in registration order and go when the view does (a list cell, an if subtree, the screen); there is no removal. Returning true from a listener stops the event.",
+        args: [
+          { name: "name", type: "string" },
+          { name: "fn", type: "function" },
+        ],
+      },
+      {
+        name: "dispatch",
+        type: "method",
+        documentation:
+          "Sends a screen event: calls this view's `on` listeners for `name`, then each enclosing view's up to the screen's root, passing the arguments as given, and stops at the first listener that returns true. It doesn't reach siblings or other screens (use broadcast for those). Returns whether a listener stopped it.",
+        args: [
+          { name: "name", type: "string" },
+          { name: "...", type: "any" },
+        ],
+        returns: { type: "bool" },
+      },
+      {
+        name: "find",
+        type: "method",
+        documentation: "The element with that id in this view, or nil.",
+        args: [{ name: "id", type: "string" }],
+        returns: { type: "GuiElement?" },
+      },
     ],
   },
   {
@@ -2469,22 +2780,23 @@ const guiTypes = (): ApiItem[] => [
       "A handle to a single element within an XGUI component, retrieved by the controller. Registered as `GuiElement` because the global `Element` is the damage element enum.",
     members: [
       {
-        name: "data",
-        type: "property",
-        documentation: "The element's bound model slice (read-only).",
-        detail: "table",
+        name: "getData",
+        type: "method",
+        documentation:
+          "In a <List> cell, the cell's item (any value: a count List's item is its number); otherwise the element's `data` slice, else the view's model; nil when there's none.",
+        returns: { type: "any" },
       },
       {
         name: "setVisible",
         type: "method",
-        documentation: "Shows/hides the element.",
+        documentation: "Shows/hides the element. Takes a boolean only (nil is an error).",
         args: [{ name: "visible", type: "bool" }],
       },
       {
         name: "setText",
         type: "method",
-        documentation: "Sets the element's text.",
-        args: [{ name: "text", type: "string" }],
+        documentation: "Sets the element's text: a string, or a number shown as tostring shows it.",
+        args: [{ name: "text", type: "string | number" }],
       },
       {
         name: "setTexture",
@@ -2495,20 +2807,37 @@ const guiTypes = (): ApiItem[] => [
       {
         name: "setBackgroundColor",
         type: "method",
-        documentation: "Sets the background color.",
-        args: [{ name: "color", type: "Color" }],
+        documentation:
+          "Sets the background color: a Color (Color.new(r, g, b, a)) or a palette.json colour name. An unknown name is an error. On a bound attribute the value holds until the binding resolves to a different value.",
+        args: [{ name: "color", type: "Color | string" }],
       },
       {
         name: "setBorderColor",
         type: "method",
-        documentation: "Sets the border color.",
-        args: [{ name: "color", type: "Color" }],
+        documentation:
+          "Sets the border color: a Color or a palette.json colour name (as setBackgroundColor).",
+        args: [{ name: "color", type: "Color | string" }],
       },
       {
         name: "setColor",
         type: "method",
-        documentation: "Sets the foreground color.",
-        args: [{ name: "color", type: "Color" }],
+        documentation:
+          "Sets the foreground color: a Color or a palette.json colour name (as setBackgroundColor).",
+        args: [{ name: "color", type: "Color | string" }],
+      },
+      {
+        name: "getNumber",
+        type: "method",
+        documentation:
+          "The current value of a number the element names in its `numbers` attribute (what Anim8.tween animates); an error for any other name.",
+        args: [{ name: "name", type: "string" }],
+        returns: { type: "double" },
+      },
+      {
+        name: "focus",
+        type: "method",
+        documentation:
+          "Focuses this element (or, for a container or <Component>, the first focusable element inside it) as navigation would.",
       },
     ],
   },
@@ -2656,8 +2985,9 @@ const globals = (): ApiItem[] => [
   {
     name: "GetController",
     type: "function",
-    documentation: "Returns the player controller (protected game interactions).",
-    returns: { type: "PlayerController" },
+    documentation:
+      "Returns the controller for the current state: the player controller in battle and the world, the save controller elsewhere (protected game interactions).",
+    returns: { type: "PlayerController | SaveController" },
   },
   {
     name: "GetAbilityById",

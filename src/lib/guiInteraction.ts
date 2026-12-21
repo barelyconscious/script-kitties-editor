@@ -92,14 +92,12 @@ export const FOCUSABLE_ATTR = "focusable";
 
 /**
  * The boolean attributes the engine reads with `as_bool` straight off the XML, so a
- * `{token}` never binds in them: `modal`, `focusable`, `defaultFocus`, `tabStrip`,
- * `hideWithMouse`. (`enabled` and `selected` are bindable and compare against
- * "false"/"true" instead.)
+ * `{token}` never binds in them: `modal`, `focusable`, `tabStrip`, `hideWithMouse`.
+ * (`enabled`, `selected` and, since step 4a, `defaultFocus` are bindable.)
  */
 export const LITERAL_BOOL_ATTRS = [
   MODAL_ATTR,
   FOCUSABLE_ATTR,
-  "defaultFocus",
   "tabStrip",
   "hideWithMouse",
 ] as const;

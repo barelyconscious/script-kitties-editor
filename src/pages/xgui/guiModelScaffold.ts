@@ -67,6 +67,7 @@
  */
 
 import { parseScopeRef } from "../../lib/guiBinding";
+import { compileBinding } from "../../lib/guiBindingEval";
 import { DATA_ATTR, SRC_ATTR, srcBasename } from "../../lib/guiComponentMount";
 import type { GuiNode } from "../../lib/guiNode";
 
@@ -119,8 +120,6 @@ export type ModelShape = {
 
 /** Matches a whole-value `{token}` and captures the inner token text. */
 const WHOLE_TOKEN = /^\{([^{}]+)\}$/;
-/** Matches each embedded `{token}` for interpolated string extraction. */
-const EMBEDDED_TOKEN = /\{([^{}]+)\}/g;
 
 /** String-typed attributes — interpolation (every embedded token), not whole-value. */
 const STRING_PROPS = new Set(["text", "texture"]);
@@ -173,7 +172,8 @@ function emptyShape(): ModelShape {
  */
 function wholeTokenBody(raw: string): string | undefined {
   const match = WHOLE_TOKEN.exec(raw.trim());
-  return match ? match[1].trim() : undefined;
+  // The body as written: the game doesn't trim a path, so `{ $.x }` names no scope.
+  return match ? match[1] : undefined;
 }
 
 /**
@@ -230,6 +230,11 @@ function bareComponentName(src: string | undefined): string {
 type WalkCtx = {
   root: ModelShape;
   item: ModelShape | undefined;
+  /**
+   * The CURRENT `<List>` cell's item frame (`{$item.x}` tokens land here), or
+   * `undefined` outside a List's cell template.
+   */
+  listItem?: ModelShape;
   resolve: ComponentResolver | undefined;
   ancestry: ReadonlySet<string>;
 };
@@ -246,14 +251,18 @@ type WalkCtx = {
  *   - NAMED (`$app.x`) → recognized, DEFERRED — no field fabricated.
  */
 function recordToken(ctx: WalkCtx, token: string): void {
-  const ref = parseScopeRef(token);
+  // The path alone: a leading `!` and a `|formatter` aren't part of it.
+  const ref = parseScopeRef(token.replace(/^!/, "").split("|")[0]);
   if (ref.frame === "view") {
     recordPath(ctx.root, ref.path);
   } else if (ref.frame === "item") {
     // Bare token: only resolvable inside a grid item. No item frame → strict miss.
     if (ctx.item !== undefined) recordPath(ctx.item, ref.path);
+  } else if (ref.name === "item" && ctx.listItem !== undefined) {
+    // `{$item.x}` in a List cell: a field of the List's item.
+    recordPath(ctx.listItem, ref.path);
   }
-  // NAMED frame: recognized but deferred — fabricate no field.
+  // Other NAMED frames ($index, $selected, a List's $<id>, $app): no field.
 }
 
 /**
@@ -360,11 +369,11 @@ function recordWholeValue(ctx: WalkCtx, raw: string): void {
  * `{token}` is a binding, so each is routed by grammar into the shape.
  */
 function recordInterpolated(ctx: WalkCtx, raw: string): void {
-  EMBEDDED_TOKEN.lastIndex = 0;
-  let match: RegExpExecArray | null = EMBEDDED_TOKEN.exec(raw);
-  while (match !== null) {
-    recordToken(ctx, match[1]);
-    match = EMBEDDED_TOKEN.exec(raw);
+  // Compiled as the game compiles text, so `{{literal}}` braces aren't a binding.
+  const compiled = compileBinding(raw, "text");
+  if (!compiled.ok) return;
+  for (const seg of compiled.segments) {
+    if (seg.kind === "value") recordToken(ctx, seg.path.source);
   }
 }
 
@@ -472,7 +481,48 @@ function recordNodeAttrs(ctx: WalkCtx, attrs: Record<string, string>): void {
  * Walk a node (and its subtree) accreting tokens into the context's frames. Every node
  * records its attrs (routed by grammar) and descends into its children.
  */
+/**
+ * Record a `<List items="{$.k}">`'s implied collection, as {@link recordGridCollection}
+ * does for a GridLayout: `k` is an array whose items carry the cell template's
+ * `{$item.x}` fields, and a `<Component>` template with no `data` folds its own
+ * shape flat into the item (the List seeds it with the item). The template's `{$.x}`
+ * tokens still reach the View root, and the `<Empty>` child is walked as ordinary
+ * content. A `count` List has no collection to seed.
+ */
+function recordListCollection(ctx: WalkCtx, node: GuiNode): void {
+  const target = tokenTarget(ctx, node.attrs.items);
+  let itemShape: ModelShape;
+  if (target !== undefined) {
+    itemShape = target.scope.collections.get(target.key) ?? emptyShape();
+    target.scope.collections.set(target.key, itemShape);
+  } else {
+    itemShape = emptyShape();
+  }
+  const listCtx: WalkCtx = { ...ctx, listItem: itemShape };
+  for (const child of node.children) {
+    if (child.tag === "Empty") {
+      walkNode(ctx, child);
+      continue;
+    }
+    if (child.tag === "Component" && child.attrs[DATA_ATTR] === undefined) {
+      recordGridComponentTemplate(itemShape, child, ctx.resolve, ctx.ancestry);
+    }
+    walkNode(listCtx, child);
+  }
+}
+
+/** A List's attributes that hold its collection and keys, recorded by recordListCollection. */
+const LIST_OWN_ATTRS = new Set(["items", "key", "count", "layout", "columns", "cellSize"]);
+
 function walkNode(ctx: WalkCtx, node: GuiNode): void {
+  if (node.tag === "List") {
+    const attrs = Object.fromEntries(
+      Object.entries(node.attrs).filter(([name]) => !LIST_OWN_ATTRS.has(name)),
+    );
+    recordNodeAttrs(ctx, attrs);
+    recordListCollection(ctx, node);
+    return;
+  }
   // A `<GridLayout>` introduces a collection rather than contributing its own attrs to
   // the current scope: its attrs are structural (no bindings) and its template child's
   // tokens belong to a fresh ITEM frame, not this one. So divert wholesale here and do

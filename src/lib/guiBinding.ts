@@ -36,8 +36,8 @@
  *     {@link viewScope}).
  *   - **Grid item** — bare (no prefix). `{sprite}` reads the CURRENT GridLayout
  *     item; `{.}` is the whole item. Valid ONLY inside a GridLayout child — a bare
- *     token anywhere else is STRICT-unresolved (engine parity: bare demotes to
- *     grid-only). Inside a grid child the item and View frames are BOTH live at
+ *     token anywhere else names a scope that doesn't exist, which the game reads as
+ *     nil (empty text, false), and so does the preview. Inside a grid child the item and View frames are BOTH live at
  *     once, so `{sprite}` hits the item AND `{$.x}` still reaches the View model
  *     (see {@link gridItemScope}).
  *   - **Named** — `$name.` prefix. `{$app.theme}` / `{$app.}` reach an ancestor
@@ -57,6 +57,25 @@
  * @see design/xgui_ta.md — "Data binding (`{token}` on properties)" and
  *   "Colors and the palette".
  */
+
+import {
+  asWhole,
+  type BindingPath,
+  type BoundType,
+  compileBinding,
+  evaluateWhole,
+  formatDefaultNumber,
+  isInt,
+  type Leaf,
+  parseColorKey,
+  pathStepOf,
+  segmentText,
+  splitCommas,
+  textAlignOf,
+  truthy,
+  walkSteps,
+} from "./guiBindingEval";
+import { containsBinding } from "./guiDim";
 
 /**
  * A resolution scope: the lookup a `{token}` resolves against — a View frame (see
@@ -109,36 +128,58 @@ export type ScopeRef =
  * dot means the anonymous View frame, anything else starts a scope name.
  */
 export function parseScopeRef(token: string): ScopeRef {
-  const t = token.trim();
-  if (t.startsWith("$.")) return { frame: "view", path: splitPath(t.slice(2)) };
-  if (t.startsWith("$")) {
-    const rest = t.slice(1);
-    const dot = rest.indexOf(".");
-    if (dot === -1) return { frame: "named", name: rest, path: [] };
-    return { frame: "named", name: rest.slice(0, dot), path: splitPath(rest.slice(dot + 1)) };
-  }
-  if (t === ".") return { frame: "item", path: [] };
-  return { frame: "item", path: splitPath(t) };
-}
-
-/** Split a dotted path body into keys; `""` (the whole-object form) → `[]`. */
-function splitPath(body: string): string[] {
-  return body === "" ? [] : body.split(".");
+  // Split as the game's ParseValue splits, with nothing trimmed: `{ $.hp }` names the
+  // scope " $", which no frame has, so it reads as nil there too.
+  if (token === ".") return { frame: "item", path: [] };
+  const parts = splitPath(token);
+  const scope = parts[0] ?? "";
+  const path = parts.slice(1);
+  if (scope === "$") return { frame: "view", path };
+  if (scope.startsWith("$")) return { frame: "named", name: scope.slice(1), path };
+  return { frame: "item", path: parts };
 }
 
 /**
- * Walk `root` by a dotted path (own-properties only; array indices work). An empty
- * path yields `root` itself (the whole-object form). A missing key or a non-object
- * value mid-walk yields `undefined` (→ unresolved).
+ * Split a dotted path body into keys as the game does (`UString::Split`): one trailing
+ * empty part is dropped, so `""` (the whole-object form) is `[]`.
+ */
+function splitPath(body: string): string[] {
+  if (body === "") return [];
+  const parts = body.split(".");
+  if (parts[parts.length - 1] === "") parts.pop();
+  return parts;
+}
+
+/**
+ * Walk `root` by a dotted path the way the game walks the Lua tables the model becomes
+ * ({@link walkSteps}): a numeric key indexes an array, 1-based; a name reads an
+ * object's own key. An empty path yields `root` itself (the whole-object form). A key
+ * that finds nothing yields `undefined` (→ unresolved).
  */
 function walkPath(root: unknown, path: string[]): unknown {
-  let cur = root;
-  for (const key of path) {
-    if (cur === null || typeof cur !== "object") return undefined;
-    if (!hasOwn(cur as object, key)) return undefined;
-    cur = (cur as Record<string, unknown>)[key];
-  }
-  return cur;
+  const leaf = walkSteps(root, path.map(pathStepOf));
+  return leaf.missing ? undefined : leaf.value;
+}
+
+/**
+ * Layer NAMED frames over a scope: `{$item.name}` reads `named.item`, `{$index}` reads
+ * `named.index`, and so on; any other token goes to `base`. A `<List>` cell uses this
+ * for `$item`, `$index` and `$selected`, and a List's enclosing view for `$<id>` (its
+ * `count`, `pageCount` and `page`). Names are given without the `$`.
+ */
+export function namedScope(
+  base: ResolveScope,
+  named: Readonly<Record<string, unknown>>,
+): ResolveScope {
+  return {
+    lookup(token: string): unknown {
+      const ref = parseScopeRef(token);
+      if (ref.frame === "named" && hasOwn(named, ref.name)) {
+        return walkPath(named[ref.name], ref.path);
+      }
+      return base.lookup(token);
+    },
+  };
 }
 
 /**
@@ -147,9 +188,9 @@ function walkPath(root: unknown, path: string[]): unknown {
  * GridLayout child.
  *
  *   - `{$.a.b}` → `model.a.b` (dotted walk); `{$.}` → the whole model.
- *   - bare `{x}` / `{.}` → UNRESOLVED. STRICT engine-parity: a bare token only
- *     resolves inside a grid item (see {@link gridItemScope}); at the View level it
- *     is a miss (the bare-at-root lint lives in a separate task).
+ *   - bare `{x}` / `{.}` → nil (`null`): a bare token only resolves inside a grid
+ *     item (see {@link gridItemScope}); at the View level the game finds no such
+ *     scope and reads nil. The bare-token lint warns about it.
  *   - `{$name.x}` → UNRESOLVED (named scopes are recognized but deferred — there is
  *     no ancestor to resolve against in an isolated preview).
  */
@@ -157,7 +198,12 @@ export function viewScope(model: unknown): ResolveScope {
   return {
     lookup(token: string): unknown {
       const ref = parseScopeRef(token);
-      return ref.frame === "view" ? walkPath(model, ref.path) : undefined;
+      if (ref.frame === "view") return walkPath(model, ref.path);
+      // A named scope the preview doesn't have ($app, $input, a scopeName) may exist
+      // in the game: unresolved. A bare scope outside a grid cell ({name},
+      // { $.hp }) exists nowhere, so the game reads nil (empty text, false); the
+      // bare-token lint warns about it.
+      return ref.frame === "named" ? undefined : null;
     },
   };
 }
@@ -187,26 +233,23 @@ export function gridItemScope(item: unknown, view: ResolveScope): ResolveScope {
  * Build a {@link ResolveScope} for an EMPTY grid cell (a `null` grid item — e.g. an
  * empty inventory slot).
  *
- * Every token resolves to the EMPTY STRING (`""`) rather than `undefined`. That
- * distinction is the whole point: a `""` is a successful resolution, so
- * resolveStringProp/resolveTypedProp/resolveColorProp/resolveCompoundProp all
- * report `resolved: true` and the cell does NOT render the amber waiting-for-binding
- * affordance. The cell renders the template's LITERAL chrome only, with every
- * `{token}` collapsing to "" (e.g. `text="{name}"` → "", `texture="{sprite}"` → ""
- * with no load, `backgroundColor="{c}"` → "" → no fill). Non-token literal attrs
- * (e.g. a slot's `backgroundColor="50,50,50,255"`) are untouched and still paint.
+ * Every token resolves to `null` (Lua's nil) rather than `undefined`. In the game an
+ * empty GridLayout cell's bindings read past the end of the collection and get nil,
+ * so this is what the game shows: text and textures empty, colours transparent,
+ * conditions false (a `visible="{x}"` element in an empty cell is hidden), Dim fields
+ * 0. And a `null` is a successful resolution, so nothing in the cell renders the
+ * amber waiting-for-binding affordance; the template's literal chrome (a slot's
+ * `backgroundColor="50,50,50,255"`) still paints.
  *
  * Contrast with a live `viewScope`/`gridItemScope`, whose `lookup` returns
  * `undefined` for an unbound token — that marks each token UNRESOLVED, which is
- * exactly the waiting affordance an empty cell must NOT show. Every token form
- * (`{sprite}`, `{$.x}`, `{.}`) collapses to "" here. See
- * design/gridLayout_element_design_prompt.md (caveat 5): missing cells render
- * template chrome with tokens resolving to "".
+ * exactly the waiting affordance an empty cell must NOT show. See
+ * design/gridLayout_element_design_prompt.md (caveat 5).
  */
 export function emptyItemScope(): ResolveScope {
   return {
     lookup(): unknown {
-      return "";
+      return null;
     },
   };
 }
@@ -250,18 +293,24 @@ export function resolveWholeTokenValue(raw: string, scope: ResolveScope): unknow
 }
 
 /**
- * Stringify a bound model value for substitution into a string-typed property.
- *
- * Numbers and booleans render as their natural string form (`15`, `true`).
- * Strings pass through. Objects/arrays are JSON-stringified (a defensive fallback
- * — authors are expected to supply scalar bindings for string props). `null` and
- * `undefined` render as the empty string.
+ * The game's binding type for a bound attribute (`ShapeOf` in `XGUIBinding.cpp` plus
+ * the List's and `if`'s own): conditions are `bool`, font and border sizes `int`,
+ * `textAlign` its own, `texture` a texture path, everything else text.
  */
-function stringifyBound(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  return JSON.stringify(value);
+function boundTypeOf(name: string): BoundType {
+  if (BOOL_PROPS.has(name)) return "bool";
+  if (name === "fontSize" || name === "borderSize") return "int";
+  if (name === "textAlign") return "textAlign";
+  if (name === "texture") return "texture";
+  return "text";
+}
+
+/** Resolve a compiled path through a {@link ResolveScope}: undefined means it missed. */
+function scopeResolver(scope: ResolveScope): (path: BindingPath) => Leaf {
+  return (path) => {
+    const value = scope.lookup(path.source);
+    return value === undefined ? { value: undefined, missing: true } : { value, missing: false };
+  };
 }
 
 /**
@@ -271,10 +320,10 @@ function stringifyBound(value: unknown): string {
  * - `resolved: true` — the value is fully concrete (a literal, a fully-bound
  *   token, or a string whose every embedded token bound). Render it normally.
  * - `resolved: false` — at least one token did not bind (or a color value matched
- *   neither a palette key nor a literal code). The renderer paints `value` but
- *   styles it as a waiting-for-binding affordance. `value` is the best-effort
- *   literal: the raw text with bound tokens substituted and unbound tokens left
- *   as their literal `{token}` form.
+ *   neither a palette key nor a literal code, or the binding doesn't compile). The
+ *   renderer paints `value` but styles it as a waiting-for-binding affordance.
+ *   `value` is the best-effort literal: the raw text with bound tokens substituted
+ *   and unbound tokens left as their literal `{token}` form.
  */
 export type Resolved = {
   value: string;
@@ -282,73 +331,124 @@ export type Resolved = {
 };
 
 /**
- * Resolve a STRING-typed property (`text`, `texture`) via interpolation.
+ * Resolve a STRING-typed property (`text`, `texture`) as the game evaluates it
+ * (`guiBindingEval.ts`): any number of `{path}` segments with literal text around
+ * them, each with an optional `!` or formatter (`{$.hp|int}`, `{$.n|fixed:1}`,
+ * `{!$.done}`), and `{{`/`}}` for literal braces. Numbers print as the game prints
+ * them (100000 is "100000", 1e-7 is "0.0000001", never an exponent).
  *
- * Every embedded `{token}` is replaced by its bound value; literal text around
- * the tokens is preserved. A token with no binding is left as the literal
- * `{token}` and marks the whole value unresolved (styled-but-literal).
+ * A segment whose path finds nothing in the model is left as its literal `{…}` and
+ * marks the value unresolved (styled-but-literal); the game would show nothing there.
+ * A value that doesn't compile (a load error the validator reports) is shown raw and
+ * unresolved.
  *
  * Examples (model `{health:15,maxHealth:25}`):
- *   `"Health: {health}/{maxHealth}"` → `{ value: "Health: 15/25", resolved: true }`
- *   `"icon_{type}.png"` (no `type`)  → `{ value: "icon_{type}.png", resolved: false }`
- *   `"Bag"` (no tokens)              → `{ value: "Bag", resolved: true }`
+ *   `"Health: {$.health}/{$.maxHealth}"` → `{ value: "Health: 15/25", resolved: true }`
+ *   `"icon_{$.type}.png"` (no `type`)   → `{ value: "icon_{$.type}.png", resolved: false }`
+ *   `"Bag"` (no tokens)                 → `{ value: "Bag", resolved: true }`
  */
-export function resolveStringProp(raw: string, scope: ResolveScope): Resolved {
+export function resolveStringProp(
+  raw: string,
+  scope: ResolveScope,
+  type: "text" | "texture" = "text",
+): Resolved {
+  if (!containsBinding(raw)) return { value: raw, resolved: true };
+  const compiled = compileBinding(raw, type);
+  if (!compiled.ok) return { value: raw, resolved: false };
+  const resolve = scopeResolver(scope);
+  let value = "";
   let allResolved = true;
-  const value = raw.replace(EMBEDDED_TOKEN, (_match, token: string) => {
-    const bound = scope.lookup(token);
-    if (bound === undefined) {
-      allResolved = false;
-      return `{${token}}`; // leave the literal token in place, styled by the caller
+  for (const seg of compiled.segments) {
+    if (seg.kind === "literal") {
+      value += seg.text;
+      continue;
     }
-    return stringifyBound(bound);
-  });
+    const leaf = resolve(seg.path);
+    if (leaf.missing) {
+      allResolved = false;
+      value += `{${seg.inner}}`;
+    } else {
+      value += segmentText(seg, leaf.value);
+    }
+  }
   return { value, resolved: allResolved };
 }
 
 /**
- * Resolve a TYPED non-color property (`visible`, `fontSize`, `layer`, a single
- * `position`/`size` field, `borderSize`, `textAlign`) — WHOLE-VALUE only.
+ * Resolve a TYPED non-color property — WHOLE-VALUE only. `type` is the game's binding
+ * type for the attribute:
  *
- * If the raw value is a single `{token}`, it must bind to the entire value; the
- * bound value is stringified for the renderer to parse (it stays a string here so
- * geometry/number/boolean parsing remains one code path in the renderer). An
- * unbound whole-token is unresolved. A value that is not a whole token is a
- * literal, passed through unchanged. (An embedded token in a typed prop —
- * `fontSize="x{n}"` — is NOT interpolated: typed props are whole-value only, so
- * it is treated as the literal string it is.)
+ *   - `bool` (`visible`, `enabled`, `selected`, `wrap`, `defaultFocus`, `if`): Lua
+ *     truthiness (nil and false are false), `!` negating → `"true"`/`"false"`;
+ *   - `int` (`fontSize`, `borderSize`): a number rounded as the game rounds it, or
+ *     `"0"` for anything else;
+ *   - `textAlign`: `"CENTER"` or `"RIGHT"` as bound, else `"LEFT"`;
+ *   - otherwise (the editor-only `layer`, a GridLayout's own attributes) the bound
+ *     value as text.
+ *
+ * A value that isn't a whole binding is a literal, passed through. A path that finds
+ * nothing leaves the raw token and is unresolved: an unresolved `visible` or `if`
+ * therefore still shows its element (with the waiting styling), where the game would
+ * hide it, so a field missing from the sample model never hides what's being edited.
  */
-export function resolveTypedProp(raw: string, scope: ResolveScope): Resolved {
-  const trimmed = raw.trim();
-  const whole = WHOLE_TOKEN.exec(trimmed);
-  if (whole) {
-    const bound = scope.lookup(whole[1]);
-    if (bound === undefined) {
-      // Unresolved: keep the literal token form so it renders styled-but-literal.
-      return { value: raw, resolved: false };
-    }
-    return { value: stringifyBound(bound), resolved: true };
+export function resolveTypedProp(
+  raw: string,
+  scope: ResolveScope,
+  type: BoundType = "text",
+): Resolved {
+  if (!containsBinding(raw)) return { value: raw, resolved: true };
+  const compiled = compileBinding(raw, type === "text" ? "data" : type);
+  if (!compiled.ok) {
+    // `x{$.n}` and friends: a load error, so the game never shows it; the preview
+    // keeps the literal.
+    return { value: raw, resolved: !WHOLE_TOKEN.test(raw.trim()) };
   }
-  // No whole token → literal pass-through (typed props don't interpolate).
-  return { value: raw, resolved: true };
+  const seg = compiled.segments[0];
+  if (seg.kind !== "value") return { value: raw, resolved: true };
+  const leaf = scopeResolver(scope)(seg.path);
+  if (leaf.missing) return { value: raw, resolved: false };
+  switch (type) {
+    case "bool":
+      return { value: String(truthy(leaf.value) !== seg.negate), resolved: true };
+    case "int":
+      return { value: String(asWhole(leaf.value)), resolved: true };
+    case "number":
+      return {
+        value: typeof leaf.value === "number" ? formatDefaultNumber(leaf.value) : "0",
+        resolved: true,
+      };
+    case "textAlign":
+      return { value: textAlignOf(leaf.value), resolved: true };
+    default:
+      return { value: stringifyBound(leaf.value), resolved: true };
+  }
+}
+
+/**
+ * A bound value as text for an attribute the game doesn't type: a number as the game
+ * prints it, a string as it is, a boolean as "true"/"false", nil or a table as "".
+ */
+function stringifyBound(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return formatDefaultNumber(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return "";
 }
 
 /**
  * Resolve a COLOR property (`backgroundColor`, `borderColor`, `color`) to an
- * `r,g,b,a` code string, applying the full three-step rule:
+ * `r,g,b,a` code string, as the game does:
  *
- *   1. `{token}` → bind from the model (whole-value). The bound value is taken as
- *      the color code (a `"r,g,b,a"` string) — or, if it is itself a palette name,
- *      it is NOT re-resolved here (the model supplies finished codes; that mirrors
- *      the "no format specifiers, controller pre-formats" stance). Unbound → unresolved.
- *   2. else a PALETTE NAME — a bare identifier matching a palette key — resolves
- *      to that key's color code.
- *   3. else a LITERAL color code (`"185,178,165,255"`), passed through.
+ *   1. one `{token}` (a `ColorKey` binding): the bound text is a code when it has
+ *      exactly four comma-separated parts (each a whole number taken modulo 256, or
+ *      0), else a palette name, else transparent black (`ParseColorKey`);
+ *      field by field (`"{$.r},40,40,255"`): each field a whole number or one
+ *      binding to a number;
+ *   2. else a PALETTE NAME resolves to that key's code;
+ *   3. else a LITERAL code (`"185,178,165,255"`), passed through.
  *
- * Palette keys are identifiers and codes are numeric, so a value that is neither a
- * token, a known palette key, nor a numeric code (e.g. an unknown palette name) is
- * UNRESOLVED — it renders styled-but-literal, surfacing a typo'd/removed palette
- * reference rather than silently painting nothing.
+ * A static value that is neither a known palette key nor a numeric code is
+ * UNRESOLVED (a typo'd or removed palette reference), as is a token that misses.
  *
  * @param palette the resolved `name → code` map (empty map = no named colors).
  */
@@ -358,13 +458,33 @@ export function resolveColorProp(
   palette: Readonly<Palette>,
 ): Resolved {
   const trimmed = raw.trim();
-
-  // (1) Whole-value token binding.
-  const whole = WHOLE_TOKEN.exec(trimmed);
-  if (whole) {
-    const bound = scope.lookup(whole[1]);
-    if (bound === undefined) return { value: raw, resolved: false };
-    return { value: stringifyBound(bound), resolved: true };
+  if (containsBinding(raw)) {
+    if (raw.includes(",")) {
+      const fields = splitCommas(raw);
+      if (fields.length !== 4) return { value: raw, resolved: false };
+      let allResolved = true;
+      const channels = fields.map((field) => {
+        if (!containsBinding(field)) {
+          // A static field beside a binding is an unsigned char in the game (300 is
+          // 44); a field that isn't a whole number fails the load.
+          if (!isInt(field)) allResolved = false;
+          return isInt(field) ? String(((Number(field) % 256) + 256) % 256) : "0";
+        }
+        const r = resolveTypedProp(field, scope, "int");
+        if (!r.resolved) allResolved = false;
+        return r.resolved ? String(((Number(r.value) % 256) + 256) % 256) : "0";
+      });
+      return allResolved
+        ? { value: channels.join(","), resolved: true }
+        : { value: raw, resolved: false };
+    }
+    const compiled = compileBinding(raw, "colorKey");
+    if (!compiled.ok) return { value: raw, resolved: false };
+    const seg = compiled.segments[0];
+    if (seg.kind !== "value") return { value: raw, resolved: false };
+    const leaf = scopeResolver(scope)(seg.path);
+    if (leaf.missing) return { value: raw, resolved: false };
+    return { value: parseColorKey(segmentText(seg, leaf.value), palette), resolved: true };
   }
 
   // (2) Palette-name lookup. Palette keys are identifiers; a numeric code can't
@@ -377,8 +497,6 @@ export function resolveColorProp(
   if (isColorCode(trimmed)) {
     return { value: trimmed, resolved: true };
   }
-  // A non-numeric, non-token value that didn't match a palette key is a dangling
-  // palette reference (renamed/removed/typo) — styled-but-literal.
   return { value: raw, resolved: false };
 }
 
@@ -416,37 +534,50 @@ export function colorCodeToCss(value: string | undefined): string | undefined {
 }
 
 /**
- * Resolve a COMPOUND `position`/`size` value PER FIELD.
+ * Resolve a COMPOUND `position`/`size` value PER FIELD, as the game binds a Dim
+ * (`FAttributeBinding::Compile`):
  *
- * The four comma-separated fields (`relX,relY,absX,absY`) each resolve
- * independently as a whole-value typed field: a field that is a `{token}` binds
- * from the model; any other field is a literal. This is what makes data-driven
- * sizing work — `size="{healthRatio},1,0,0"` binds scale-x and fixes the rest.
+ *   - with commas, each of the four fields (`relX,relY,absX,absY`) is a literal or one
+ *     binding to a number: the relative fields take it as it is, the pixel fields
+ *     round it to a whole number, and anything that isn't a number reads 0;
+ *   - without a comma, one binding to a table of four numbers (a Lua array, as the
+ *     model's `[rel, rel, px, px]`), missing fields reading 0.
  *
- * Returns the re-joined comma string (with bound fields substituted and unbound
- * `{token}` fields left literal) plus whether EVERY field resolved. The renderer
- * feeds the joined string into the existing geometry parser (`parseUDim2`), so an
- * unbound field's literal `{token}` falls back to `0` for layout while the value
- * is flagged unresolved for styling.
+ * Returns the re-joined comma string (bound fields substituted, unbound `{token}`
+ * fields left literal) plus whether EVERY field resolved. The renderer feeds the
+ * joined string into the geometry parser, so an unbound field's literal `{token}`
+ * falls back to `0` for layout while the value is flagged unresolved for styling.
  *
  * Examples (model `{healthRatio:0.5}`):
- *   `"{healthRatio},1,0,0"`        → `{ value: "0.5,1,0,0", resolved: true }`
- *   `"{missing},1,0,0"`            → `{ value: "{missing},1,0,0", resolved: false }`
- *   `"0.5,1,0,0"` (all literal)    → `{ value: "0.5,1,0,0", resolved: true }`
+ *   `"{$.healthRatio},1,0,0"` → `{ value: "0.5,1,0,0", resolved: true }`
+ *   `"{$.missing},1,0,0"`     → `{ value: "{$.missing},1,0,0", resolved: false }`
+ *   `"0.5,1,0,0"` (literal)   → `{ value: "0.5,1,0,0", resolved: true }`
  */
 export function resolveCompoundProp(raw: string, scope: ResolveScope): Resolved {
-  const fields = raw.split(",");
+  if (!raw.includes(",") && containsBinding(raw)) {
+    const compiled = compileBinding(raw.trim(), "dimTable");
+    if (!compiled.ok) return { value: raw, resolved: false };
+    const leaf = evaluateWhole(compiled.segments, scopeResolver(scope));
+    if (leaf.missing) return { value: raw, resolved: false };
+    const table = Array.isArray(leaf.value) ? leaf.value : [];
+    const fields = [0, 1, 2, 3].map((i) => {
+      const v = table[i];
+      if (typeof v !== "number") return "0";
+      return formatDefaultNumber(i < 2 ? v : asWhole(v));
+    });
+    return { value: fields.join(","), resolved: true };
+  }
+  // Split as the game splits (one trailing empty part dropped).
+  const fields = splitCommas(raw);
   let allResolved = true;
-  const resolvedFields = fields.map((field) => {
-    const trimmed = field.trim();
-    const whole = WHOLE_TOKEN.exec(trimmed);
-    if (!whole) return field; // literal field — preserve verbatim (whitespace too)
-    const bound = scope.lookup(whole[1]);
-    if (bound === undefined) {
+  const resolvedFields = fields.map((field, i) => {
+    if (!containsBinding(field)) return field; // literal field — preserve verbatim
+    const r = resolveTypedProp(field.trim(), scope, i < 2 ? "number" : "int");
+    if (!r.resolved) {
       allResolved = false;
       return field; // leave the literal {token} so geometry falls back + styling triggers
     }
-    return stringifyBound(bound);
+    return r.value;
   });
   return { value: resolvedFields.join(","), resolved: allResolved };
 }
@@ -458,15 +589,23 @@ export function resolveCompoundProp(raw: string, scope: ResolveScope): Resolved 
 const COLOR_PROPS = new Set(["backgroundColor", "borderColor", "color"]);
 
 /** The set of attribute names that are STRING-typed — interpolation, not whole-value. */
-const STRING_PROPS = new Set(["text", "texture"]);
+const STRING_PROPS = new Set(["text", "texture", "confirmLabel"]);
 
 /** The set of COMPOUND attribute names — per-field resolution. */
 const COMPOUND_PROPS = new Set(["position", "size"]);
 
 /**
+ * The attributes the game binds as conditions (`EAttrShape::Bool`, plus `if`): Lua
+ * truthiness, `!` negating.
+ */
+const BOOL_PROPS = new Set(["visible", "enabled", "selected", "wrap", "defaultFocus", "if"]);
+
+/**
  * The set of LITERAL-ONLY (structural / identity) attributes — never resolved,
  * always passed through verbatim. Binding these would change WHO an element is or
  * WHAT it is wired to, not how it looks (see design "presentation vs. structure").
+ * A `<List>`'s own bindings (`items`, `key`, `page`, …) are read by the List
+ * renderer, not as attributes.
  */
 const LITERAL_ONLY_PROPS = new Set([
   "id",
@@ -479,6 +618,12 @@ const LITERAL_ONLY_PROPS = new Set([
   "onMouseEntered",
   "onMouseExited",
   "onMouseClicked",
+  "items",
+  "key",
+  "selectedKey",
+  "count",
+  "page",
+  "pageSize",
 ]);
 
 /**
@@ -497,9 +642,11 @@ export function resolveAttr(
 ): Resolved {
   if (LITERAL_ONLY_PROPS.has(name)) return { value: raw, resolved: true };
   if (COLOR_PROPS.has(name)) return resolveColorProp(raw, scope, palette);
-  if (STRING_PROPS.has(name)) return resolveStringProp(raw, scope);
+  if (STRING_PROPS.has(name)) {
+    return resolveStringProp(raw, scope, name === "texture" ? "texture" : "text");
+  }
   if (COMPOUND_PROPS.has(name)) return resolveCompoundProp(raw, scope);
-  return resolveTypedProp(raw, scope);
+  return resolveTypedProp(raw, scope, boundTypeOf(name));
 }
 
 /**
@@ -507,10 +654,6 @@ export function resolveAttr(
  * plus the names of any attributes that did not fully resolve (so the renderer
  * can apply the waiting-for-binding affordance where it matters — e.g. dimmed
  * text, a styled box).
- *
- * Resolving the whole attribute bag in one pass (rather than per-consumer) keeps
- * the renderer thin: it reads `attrs.position` etc. exactly as before, but off the
- * resolved bag instead of the raw one.
  */
 export type ResolvedAttrs = {
   /** Resolved attribute values, keyed by attribute name. */

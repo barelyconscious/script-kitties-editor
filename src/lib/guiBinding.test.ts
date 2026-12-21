@@ -39,12 +39,21 @@ describe("viewScope (the `$.` View frame)", () => {
     expect(scope.lookup("$.creature.sprite")).toBeUndefined();
   });
 
-  it("STRICT: a BARE token is unresolved at the View level (grid-only)", () => {
+  it("reads a BARE token outside a grid as nil, as the game does (no such scope)", () => {
     const scope = viewScope({ health: 15, sprite: "x.png" });
-    expect(scope.lookup("health")).toBeUndefined();
-    expect(scope.lookup("sprite")).toBeUndefined();
+    expect(scope.lookup("health")).toBeNull();
+    expect(scope.lookup("sprite")).toBeNull();
     // `.` (whole-item form) is likewise meaningless outside a grid.
-    expect(scope.lookup(".")).toBeUndefined();
+    expect(scope.lookup(".")).toBeNull();
+  });
+
+  it("splits paths as the game does: no trimming, `$` alone is the model, big numbers are keys", () => {
+    const scope = viewScope({ hp: 5, a: { "99999999999": "key" } });
+    // " $" is a scope no frame has: nil, not 5.
+    expect(scope.lookup(" $.hp ")).toBeNull();
+    expect(scope.lookup("$")).toEqual({ hp: 5, a: { "99999999999": "key" } });
+    // Past int range, from_chars fails, so the part is a name.
+    expect(scope.lookup("$.a.99999999999")).toBe("key");
   });
 
   it("a `$name.` reference is recognized but DEFERRED (unresolved, no crash)", () => {
@@ -61,8 +70,11 @@ describe("viewScope (the `$.` View frame)", () => {
     expect(viewScope(undefined).lookup("$.x")).toBeUndefined();
   });
 
-  it("walks own-array-index keys under `$.`", () => {
-    expect(viewScope({ items: ["a", "b"] }).lookup("$.items.1")).toBe("b");
+  it("indexes arrays 1-based under `$.`, as the game's Lua arrays are", () => {
+    expect(viewScope({ items: ["a", "b"] }).lookup("$.items.1")).toBe("a");
+    expect(viewScope({ items: ["a", "b"] }).lookup("$.items.2")).toBe("b");
+    expect(viewScope({ items: ["a", "b"] }).lookup("$.items.0")).toBeUndefined();
+    expect(viewScope({ items: ["a", "b"] }).lookup("$.items.length")).toBeUndefined();
   });
 
   it("does not fall through to prototype keys", () => {
@@ -124,13 +136,13 @@ describe("gridItemScope (composite item-over-View frame)", () => {
 });
 
 describe("emptyItemScope (null grid cell)", () => {
-  it('resolves EVERY token form to "" (a successful resolution, not a miss)', () => {
+  it("resolves EVERY token form to nil (a successful resolution, not a miss)", () => {
     const scope = emptyItemScope();
-    expect(scope.lookup("name")).toBe("");
-    expect(scope.lookup("sprite")).toBe("");
-    expect(scope.lookup("$.creature.name")).toBe("");
-    expect(scope.lookup(".")).toBe("");
-    expect(scope.lookup("$app.theme")).toBe("");
+    expect(scope.lookup("name")).toBeNull();
+    expect(scope.lookup("sprite")).toBeNull();
+    expect(scope.lookup("$.creature.name")).toBeNull();
+    expect(scope.lookup(".")).toBeNull();
+    expect(scope.lookup("$app.theme")).toBeNull();
   });
 
   it('makes a null cell\'s {token} attrs resolve to "" with no unresolved entry', () => {
@@ -140,9 +152,9 @@ describe("emptyItemScope (null grid cell)", () => {
     const rawAttrs = {
       text: "{name}", // string interpolation → ""
       texture: "{sprite}", // string interpolation → "" (no sprite load)
-      backgroundColor: "{c}", // color whole-token → "" → colorCodeToCss unset
-      visible: "{v}", // typed whole-token → "" (not "false" → still shows)
-      size: "{w},1,0,0", // compound per-field → ",1,0,0"
+      backgroundColor: "{c}", // nil colour → transparent black
+      visible: "{v}", // nil condition → false (hidden, as in the game)
+      size: "{w},1,0,0", // nil Dim field → 0
     };
     const { attrs, unresolved } = resolveAttrs(rawAttrs, emptyItemScope(), {});
 
@@ -151,10 +163,10 @@ describe("emptyItemScope (null grid cell)", () => {
     // Tokens collapsed to "" rather than leaking their literal `{token}` form.
     expect(attrs.text).toBe("");
     expect(attrs.texture).toBe("");
-    expect(attrs.backgroundColor).toBe("");
-    expect(colorCodeToCss(attrs.backgroundColor)).toBeUndefined();
-    expect(attrs.visible).toBe("");
-    expect(attrs.size).toBe(",1,0,0");
+    expect(attrs.backgroundColor).toBe("0,0,0,0");
+    expect(colorCodeToCss(attrs.backgroundColor)).toBe("rgba(0,0,0,0)");
+    expect(attrs.visible).toBe("false");
+    expect(attrs.size).toBe("0,1,0,0");
   });
 
   it("leaves a non-token literal attr untouched so the chrome still paints", () => {
@@ -267,12 +279,13 @@ describe("resolveStringProp (interpolation)", () => {
     });
   });
 
-  it("STRICT: a bare token outside a grid stays literal + unresolved", () => {
+  it("shows a bare token outside a grid as empty, as the game does", () => {
     const scope = viewScope({ health: 15 });
-    expect(resolveStringProp("HP {health}", scope)).toEqual({
-      value: "HP {health}",
-      resolved: false,
-    });
+    expect(resolveStringProp("HP {health}", scope)).toEqual({ value: "HP ", resolved: true });
+    // Spaces inside the braces name no scope in the game either.
+    expect(resolveStringProp("[{ $.health }]", scope)).toEqual({ value: "[]", resolved: true });
+    // `{$}` is the model, a table: empty text, not a waiting binding.
+    expect(resolveStringProp("[{$}]", scope)).toEqual({ value: "[]", resolved: true });
   });
 
   it("stringifies boolean and number bindings", () => {
@@ -308,10 +321,10 @@ describe("resolveTypedProp (whole-value)", () => {
     });
   });
 
-  it("STRICT: a bare whole token outside a grid is unresolved", () => {
-    expect(resolveTypedProp("{isOpen}", viewScope({ isOpen: true }))).toEqual({
-      value: "{isOpen}",
-      resolved: false,
+  it("reads a bare whole token outside a grid as nil (false for a condition)", () => {
+    expect(resolveTypedProp("{isOpen}", viewScope({ isOpen: true }), "bool")).toEqual({
+      value: "false",
+      resolved: true,
     });
   });
 
@@ -419,10 +432,10 @@ describe("resolveCompoundProp (per-field)", () => {
     });
   });
 
-  it("STRICT: a bare compound field outside a grid is unresolved", () => {
+  it("reads a bare compound field outside a grid as nil, so 0", () => {
     expect(resolveCompoundProp("{ratio},1,0,0", viewScope({ ratio: 0.5 }))).toEqual({
-      value: "{ratio},1,0,0",
-      resolved: false,
+      value: "0,1,0,0",
+      resolved: true,
     });
   });
 
@@ -535,5 +548,19 @@ describe("resolveAttrs (whole node bag)", () => {
     const result = resolveAttrs({ text: "HP {$.health}", id: "hp" }, scope, palette);
     expect(Object.keys(result.attrs).sort()).toEqual(["id", "text"]);
     expect(result.unresolved.size).toBe(0);
+  });
+});
+
+describe("colour and Dim fields split as the game splits", () => {
+  it("takes a static colour field beside a binding as an unsigned char", () => {
+    expect(resolveColorProp("300,{$.g},0,255", viewScope({ g: 10 }), {})).toEqual({
+      value: "44,10,0,255",
+      resolved: true,
+    });
+  });
+
+  it("drops one trailing empty field", () => {
+    expect(resolveColorProp("{$.r},0,0,255,", viewScope({ r: 1 }), {}).value).toBe("1,0,0,255");
+    expect(resolveCompoundProp("0,0,{$.w},4,", viewScope({ w: 9 })).value).toBe("0,0,9,4");
   });
 });

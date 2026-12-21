@@ -25,9 +25,18 @@ describe("guiDim strict parsing (XGUITypes.cpp)", () => {
       ok: false,
       problem: "field 3: '12.5' isn't a whole number",
     });
-    expect(parseDim("nan,0,0,0")).toEqual({ ok: false, problem: "field 1: 'nan' isn't a finite number" });
-    expect(parseDim("0,0,0")).toEqual({ ok: false, problem: "has 3 comma-separated values, not 4" });
-    expect(parseDim("0,0,0,")).toEqual({ ok: false, problem: "has 3 comma-separated values, not 4" });
+    expect(parseDim("nan,0,0,0")).toEqual({
+      ok: false,
+      problem: "field 1: 'nan' isn't a finite number",
+    });
+    expect(parseDim("0,0,0")).toEqual({
+      ok: false,
+      problem: "has 3 comma-separated values, not 4",
+    });
+    expect(parseDim("0,0,0,")).toEqual({
+      ok: false,
+      problem: "has 3 comma-separated values, not 4",
+    });
     expect(parseDim("0,0,0,200000").ok).toBe(false);
     expect(parseDim("+1,0,0,0").ok).toBe(false);
     expect(parseDim("0x1,0,0,0").ok).toBe(false);
@@ -35,7 +44,10 @@ describe("guiDim strict parsing (XGUITypes.cpp)", () => {
   });
 
   it("takes auto only in a size's pixel slot beside a zero rel", () => {
-    expect(parseDim("0,0,auto,32", true)).toMatchObject({ ok: true, value: { auto: { w: true, h: false } } });
+    expect(parseDim("0,0,auto,32", true)).toMatchObject({
+      ok: true,
+      value: { auto: { w: true, h: false } },
+    });
     expect(parseDim("0,0,auto,32").ok).toBe(false);
     expect(parseDim("1,0,auto,32", true)).toEqual({
       ok: false,
@@ -111,9 +123,9 @@ describe("validateGui (GUILoader::ValidateFile)", () => {
   });
 
   it("leaves bound values to the game's runtime checks", () => {
-    expect(problems('<Panel id="p" visible="{$.shown}" backgroundColor="{$.c}" size="0,0,{$.w},20"/>')).toEqual(
-      [],
-    );
+    expect(
+      problems('<Panel id="p" visible="{$.shown}" backgroundColor="{$.c}" size="0,0,{$.w},20"/>'),
+    ).toEqual([]);
     expect(problems('<Panel id="p" size="0,0,{$.w}x,20"/>')).toHaveLength(1);
   });
 
@@ -127,18 +139,20 @@ describe("validateGui (GUILoader::ValidateFile)", () => {
     expect(
       problems('<GridLayout rows="1" columns="1"><Panel id="c" position="0,0,1,1"/></GridLayout>'),
     ).toEqual([
-      `<Panel id='c'> position="0,0,1,1": can't be set on a GridLayout's cell template; the grid places and sizes its cells (cellSize, gutter)`,
+      `<Panel id='c'> position="0,0,1,1": can't be set on a GridLayout's cell template, or a <List layout="grid">'s; the grid places and sizes its cells (cellSize, gutter)`,
     ]);
     expect(problems('<GridLayout rows="1" columns="1"/>')).toEqual([
       "<GridLayout>: has 0 children (expected exactly 1, the cell template)",
     ]);
-    expect(problems('<GridLayout rows="-1" columns="x"><Panel id="c"/></GridLayout>')).toHaveLength(2);
+    expect(problems('<GridLayout rows="-1" columns="x"><Panel id="c"/></GridLayout>')).toHaveLength(
+      2,
+    );
   });
 
   it("wants an action on every Prompt", () => {
-    expect(problems('<PromptBar id="b" size="0,0,10,10"><Prompt label="Go"/></PromptBar>')).toEqual([
-      "<Prompt>: has no action (expected a binding name such as UI_SELECT)",
-    ]);
+    expect(problems('<PromptBar id="b" size="0,0,10,10"><Prompt label="Go"/></PromptBar>')).toEqual(
+      ["<Prompt>: has no action (expected a binding name such as UI_SELECT)"],
+    );
     expect(problems('<PromptBar id="b"><Prompt action="NOPE"/></PromptBar>')).toHaveLength(1);
   });
 
@@ -155,12 +169,18 @@ describe("validateGui (GUILoader::ValidateFile)", () => {
     ]);
     expect(problems('<Stack id="s" wrap="both"/>')).toHaveLength(1);
     expect(problems('<Panel id="p" direction="vertical"/>')).toHaveLength(1);
-    expect(problems('<Stack id="s" size="0,0,100,auto" wrap="true"><Panel id="a" size="0,0,10,10"/></Stack>')).toHaveLength(1);
+    expect(
+      problems(
+        '<Stack id="s" size="0,0,100,auto" wrap="true"><Panel id="a" size="0,0,10,10"/></Stack>',
+      ),
+    ).toHaveLength(1);
   });
 
   it("applies the auto rules", () => {
     expect(problems('<Glyph id="g" binding="UI_SELECT" size="0,0,auto,20"/>')).toHaveLength(1);
-    expect(problems('<Panel id="p" size="0,0,auto,20"><Panel id="c" size="1,0,0,10"/></Panel>')).toEqual([
+    expect(
+      problems('<Panel id="p" size="0,0,auto,20"><Panel id="c" size="1,0,0,10"/></Panel>'),
+    ).toEqual([
       `<Panel id='p'> size="0,0,auto,20": is auto in width, but none of its children can give it one: each is hidden, sized or placed relative to it, or anchored past its start (expected a child sized and placed in pixels or auto that way, or a width in pixels)`,
     ]);
     expect(problems('<Panel id="p" size="0,0,{$.w},auto"/>')).toHaveLength(1);
@@ -183,7 +203,9 @@ describe("validateGui (GUILoader::ValidateFile)", () => {
 });
 
 describe("validateGui: the file checks (CheckAsset, CheckTooltipFile)", () => {
-  const tooltipOk = parseGui('<View><Panel id="c" size="0,0,auto,auto"><Text id="t" size="0,0,auto,auto" text="x"/></Panel></View>');
+  const tooltipOk = parseGui(
+    '<View><Panel id="c" size="0,0,auto,auto"><Text id="t" size="0,0,auto,auto" text="x"/></Panel></View>',
+  );
   const tooltipRelative = parseGui('<View><Panel id="c" size="1,1,0,0"/></View>');
   const tooltipEmpty = parseGui("<View/>");
   const files: Record<string, GuiNode> = {
@@ -192,7 +214,8 @@ describe("validateGui: the file checks (CheckAsset, CheckTooltipFile)", () => {
     empty: tooltipEmpty,
   };
   const assets: AssetLookup = {
-    component: (ref) => (ref === "loading.xml" ? undefined : (files[ref.replace(/\.xml$/, "")] ?? null)),
+    component: (ref) =>
+      ref === "loading.xml" ? undefined : (files[ref.replace(/\.xml$/, "")] ?? null),
     sprite: (name) => (name === "loading.png" ? undefined : name === "known.png"),
   };
   const check = (body: string) =>
@@ -221,7 +244,128 @@ describe("validateGui: the file checks (CheckAsset, CheckTooltipFile)", () => {
     ]);
     expect(check('<Panel id="p" texture="known.png"/>')).toEqual([]);
     expect(check('<Panel id="p" texture="gui/x.png"/>')).toEqual([]);
-    expect(check('<Panel id="p" texture="loading.png"/><Component id="c" src="loading.xml"/>')).toEqual([]);
+    expect(
+      check('<Panel id="p" texture="loading.png"/><Component id="c" src="loading.xml"/>'),
+    ).toEqual([]);
     expect(check('<Panel id="p" texture="{$.t}"/>')).toEqual([]);
+  });
+});
+
+describe("validateGui: step 4a List, Empty, if and reserve", () => {
+  const issues = (body: string) =>
+    validateGui(parseGui(`<View>${body}</View>`), { paletteNames: new Set() }).map(
+      (i) => i.message,
+    );
+
+  it("passes a stack List and a grid List with an <Empty>", () => {
+    expect(
+      issues(
+        `<List id="l" items="{$.packs}" direction="vertical" spacing="4"><Panel size="1,0,0,40"/><Empty size="1,0,0,40"/></List>`,
+      ),
+    ).toEqual([]);
+    expect(
+      issues(
+        `<List items="{$.packs}" layout="grid" columns="4" cellSize="0,0,64,64" pageSize="8" page="{$.page}"><Panel/></List>`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses the List problems the game's loader refuses", () => {
+    expect(issues(`<List><Panel/></List>`)).toEqual([
+      `<List>: has neither items nor count (expected items="{$.path}" bound to a Lua array or an engine list, or count)`,
+    ]);
+    expect(issues(`<List items="{$.a}" layout="grid" cellSize="0,0,1,1"><Panel/></List>`)).toEqual([
+      `<List>: has layout="grid" but no columns (expected columns="N")`,
+    ]);
+    expect(issues(`<List items="{$.a}" page="2"><Panel/></List>`)).toEqual([
+      `<List> page="2": needs pageSize, the number of cells a page shows`,
+    ]);
+    expect(issues(`<List id="item" items="$.a"><Panel/><Panel/></List>`)).toEqual([
+      `<List id='item'> items="$.a": isn't bound (expected {$.path} to a Lua array or an engine list, such as {$.bag.kittypacks})`,
+      `<List id='item'> id="item": would publish the list's count and pageCount as $item, a scope bindings already use (expected another id)`,
+      "<List id='item'>: has 2 cell templates (expected exactly 1, plus an optional <Empty>)",
+    ]);
+    expect(issues(`<List items="{$.a}"><Panel/><Empty visible="false"/></List>`)).toEqual([
+      `<Empty> visible="false": is set by the List, which shows <Empty> only while it has no items (expected no visible)`,
+    ]);
+    expect(issues(`<Empty/>`)).toEqual([
+      "<Empty>: can only be a <List>'s child (expected <Empty> directly inside a <List>)",
+    ]);
+  });
+
+  it("refuses placement and if on a grid List's template", () => {
+    expect(
+      issues(
+        `<List items="{$.a}" layout="grid" columns="2" cellSize="0,0,1,1"><Panel size="0,0,1,1" if="{$.x}"/></List>`,
+      ),
+    ).toEqual([
+      `<Panel> if="{$.x}": can't be on a GridLayout's cell template, or a <List layout="grid">'s: the grid makes one cell per item (expected a <List> with the items filtered in the model, or the if on an element inside the template)`,
+      `<Panel> size="0,0,1,1": can't be set on a GridLayout's cell template, or a <List layout="grid">'s; the grid places and sizes its cells (cellSize, gutter)`,
+    ]);
+  });
+
+  it("checks if and reserve as CheckConditionAttributes does", () => {
+    expect(issues(`<Panel if="true"/>`)).toEqual([
+      `<Panel> if="true": isn't bound (expected {$.path} or {!$.path}, true while the element should exist; for one that's always there, leave if out)`,
+    ]);
+    expect(issues(`<Panel if="{$.a|int}"/>`)).toEqual([
+      `<Panel> if="{$.a|int}": has a formatter, but takes the bound value as it is (a condition (true or false)); formatters only go in text (expected {$.path} or {!$.path})`,
+    ]);
+    expect(issues(`<Panel if="{!$.a}"/>`)).toEqual([]);
+    expect(issues(`<Panel reserve="true"/>`)).toEqual([
+      `<Panel> reserve="true": keeps a hidden element's place in a <Stack> (or a <List> laid out as a stack), but this element isn't directly in one, and elsewhere nothing moves when it hides (expected no reserve)`,
+    ]);
+    expect(
+      issues(
+        `<Stack size="0,0,100,100"><Panel size="0,0,10,10" reserve="true" visible="{$.v}"/></Stack>`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses a formatter on a bound whole-value attribute, and a bound src", () => {
+    expect(issues(`<Panel visible="{$.x|int}"/>`)).toEqual([
+      `<Panel> visible="{$.x|int}": has a formatter, but takes the bound value as it is (a condition (true or false)); formatters only go in text`,
+    ]);
+    expect(issues(`<Text text="{$.n|bogus}"/>`)[0]).toContain("has an unknown formatter 'bogus'");
+    expect(issues(`<Component src="{$.f}"/>`)).toContain(
+      `<Component> src="{$.f}": can't be bound (expected the component's XML file by name)`,
+    );
+  });
+});
+
+describe("validateGui: List ids per view", () => {
+  const issues = (body: string) =>
+    validateGui(parseGui(`<View>${body}</View>`), { paletteNames: new Set() }).map(
+      (i) => i.message,
+    );
+  const dup =
+    "<List id='a'>: another List in the same view already publishes $a (expected each List in a view to have its own id)";
+
+  it("refuses two Lists with one id in a view, with the game's message", () => {
+    expect(
+      issues(`<List id="a" count="1"><Panel/></List><List id="a" count="1"><Panel/></List>`),
+    ).toEqual([dup]);
+    // A List inside another's <Empty> is in the same view.
+    expect(
+      issues(
+        `<List id="a" count="1"><Panel/><Empty><List id="a" count="1"><Panel/></List></Empty></List>`,
+      ),
+    ).toEqual([dup]);
+  });
+
+  it("lets ids differ, and checks a cell template's List against the enclosing view", () => {
+    expect(
+      issues(`<List id="a" count="1"><Panel/></List><List id="b" count="1"><Panel/></List>`),
+    ).toEqual([]);
+    expect(
+      issues(
+        `<List id="a" count="1"><Panel size="1,0,0,40"><List id="a" count="1"><Panel/></List></Panel></List>`,
+      ),
+    ).toEqual([dup]);
+    expect(
+      issues(
+        `<List id="a" count="1"><Panel size="1,0,0,40"><List id="b" count="1"><Panel/></List></Panel></List>`,
+      ),
+    ).toEqual([]);
   });
 });

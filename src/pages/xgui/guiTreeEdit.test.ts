@@ -106,6 +106,7 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
       "Glyph",
       "PromptBar",
       "Stack",
+      "List",
       "GridLayout",
     ]);
   });
@@ -119,6 +120,7 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
       "Glyph",
       "PromptBar",
       "Stack",
+      "List",
       "GridLayout",
     ]);
   });
@@ -167,7 +169,7 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
 
   it("a Panel/View that ALREADY contains a GridLayout no longer offers GridLayout", () => {
     const panelWithGrid = node("p", "Panel", [node("g", "GridLayout")]);
-    const boxes = ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack"];
+    const boxes = ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack", "List"];
     expect(allowedChildTags(panelWithGrid)).toEqual(boxes);
     expect(canAddChild(panelWithGrid, "GridLayout")).toBe(false);
 
@@ -194,8 +196,24 @@ describe("allowedChildTags / canAddChild — element rules (children-aware)", ()
       "Glyph",
       "PromptBar",
       "Stack",
+      "List",
     ]);
     expect(canAddChild(node("s", "Stack"), "GridLayout")).toBe(false);
+  });
+
+  it("a List offers one cell template and one <Empty>, each only while it has none", () => {
+    const template = ["Panel", "Text", "Component", "Glyph", "Stack"];
+    expect(allowedChildTags(node("l", "List"))).toEqual([...template, "Empty"]);
+    expect(allowedChildTags(node("l", "List", [node("p", "Panel")]))).toEqual(["Empty"]);
+    expect(allowedChildTags(node("l", "List", [node("e", "Empty")]))).toEqual(template);
+    expect(allowedChildTags(node("l", "List", [node("p", "Panel"), node("e", "Empty")]))).toEqual(
+      [],
+    );
+  });
+
+  it("an <Empty> holds boxes like a Panel, but no GridLayout", () => {
+    expect(allowedChildTags(node("e", "Empty"))).not.toContain("GridLayout");
+    expect(allowedChildTags(node("e", "Empty"))).toContain("Text");
   });
 
   it("a GridLayout that already has a child offers NOTHING (no +)", () => {

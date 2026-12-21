@@ -355,3 +355,70 @@ describe("GAME_API after the E20 / E19-6 Lua API cleanup", () => {
     expect(top("TaskHandle")?.type).toBe("object");
   });
 });
+
+describe("GAME_API after XGUI v2 step 4a (bindings)", () => {
+  it("lists the View's scoped events and the methods the game registers", () => {
+    for (const name of ["setModel", "getModel", "getScope", "patch", "registerEvent"]) {
+      expect(member("View", name), name).toBeDefined();
+    }
+    for (const name of ["broadcast", "on", "dispatch", "find"]) {
+      expect(member("View", name), name).toBeDefined();
+    }
+    expect(member("View", "dispatch")?.returns?.type).toBe("bool");
+    // Never registered by the game.
+    expect(member("View", "getState")).toBeUndefined();
+    expect(member("View", "setState")).toBeUndefined();
+  });
+
+  it("takes a Color or a palette name in the GuiElement colour setters", () => {
+    for (const name of ["setColor", "setBackgroundColor", "setBorderColor"]) {
+      expect(member("GuiElement", name)?.args?.[0].type, name).toBe("Color | string");
+    }
+  });
+
+  it("lists GuiElement getData, getNumber and focus, and no data property", () => {
+    for (const name of ["getData", "getNumber", "focus"]) {
+      expect(member("GuiElement", name), name).toBeDefined();
+    }
+    expect(member("GuiElement", "data")).toBeUndefined();
+    expect(member("GuiElement", "setText")?.args?.[0].type).toBe("string | number");
+  });
+
+  it("lists learnAbility with its optional slot", () => {
+    const learn = member("Creature", "learnAbility");
+    expect(learn?.args?.map((a) => a.type)).toEqual(["AbilityData", "int?"]);
+    expect(member("Creature", "unlearnAbility")).toBeDefined();
+    expect(member("Creature", "effects")).toBeUndefined();
+  });
+
+  it("lists the bound engine lists and the Kittypack and save types", () => {
+    expect(member("Inventory", "kittypacks")?.detail).toBe("Kittypack[]");
+    expect(member("Inventory", "drawCollection")?.detail).toBe("KittypackDrawItem[]");
+    expect(member("GameManager", "currentPull")?.detail).toBe("KittypackPull");
+    expect(member("KittypackPull", "allDrawn")).toBeDefined();
+    expect(member("SaveData", "path")).toBeDefined();
+    expect(member("SaveController", "listSaves")?.documentation).toContain("read-only list view");
+  });
+});
+
+describe("GAME_API: bond, computed stats and the world controller's Kittypack calls", () => {
+  it("lists Creature.computedStats, getBond and raiseBondLevel", () => {
+    expect(member("Creature", "computedStats")?.detail).toBe("CreatureStats");
+    expect(member("Creature", "getBond")?.returns?.type).toBe("table");
+    expect(member("Creature", "raiseBondLevel")?.returns?.type).toBe("bool");
+  });
+
+  it("lists the world controller's Kittypack calls", () => {
+    for (const name of [
+      "buyKittypack",
+      "getCurrentPull",
+      "openKittypack",
+      "drawCard",
+      "isAllResultsPulled",
+      "acceptDrawResults",
+      "redeemCard",
+    ]) {
+      expect(member("PlayerController", name), name).toBeDefined();
+    }
+  });
+});

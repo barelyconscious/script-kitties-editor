@@ -34,6 +34,7 @@ import {
   Gamepad2,
   Keyboard,
   LayoutGrid,
+  List as ListIcon,
   Lock,
   type LucideIcon,
   MonitorPlay,
@@ -43,6 +44,7 @@ import {
   Plus,
   Pointer,
   Rows3,
+  SquareDashed,
   Trash2,
   TriangleAlert,
   Type,
@@ -167,6 +169,9 @@ const TAG_ICON: Record<GuiTag, LucideIcon> = {
   Prompt: Keyboard,
   // A Stack lays its children out in rows (or columns).
   Stack: Rows3,
+  // A List stamps rows from data; its <Empty> is the placeholder shown with none.
+  List: ListIcon,
+  Empty: SquareDashed,
 };
 
 export function StructureTree() {
@@ -804,9 +809,7 @@ function TreeRow({
                 ) : (
                   <TagIcon className={cn("size-3 shrink-0", tagColorClass(tag))} />
                 )}
-                <span
-                  className={cn("min-w-0 truncate font-medium font-mono", tagColorClass(tag))}
-                >
+                <span className={cn("min-w-0 truncate font-medium font-mono", tagColorClass(tag))}>
                   {label}
                 </span>
               </button>
@@ -887,9 +890,7 @@ function TreeRow({
                 ) : (
                   <TagIcon className={cn("size-3 shrink-0", tagColorClass(tag))} />
                 )}
-                <span
-                  className={cn("min-w-0 truncate font-medium font-mono", tagColorClass(tag))}
-                >
+                <span className={cn("min-w-0 truncate font-medium font-mono", tagColorClass(tag))}>
                   {label}
                 </span>
               </ContextMenu.Label>

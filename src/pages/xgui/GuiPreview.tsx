@@ -50,6 +50,7 @@ import {
   colorCodeToCss,
   emptyItemScope,
   gridItemScope,
+  namedScope,
   type Palette,
   type ResolvedAttrs,
   type ResolveScope,
@@ -96,6 +97,12 @@ import {
   type ParentLayout,
   ROOT_LAYOUT,
 } from "../../lib/guiLayoutCss";
+import {
+  type ListStamp,
+  stampList,
+  templateCellScope,
+  withListScopes,
+} from "../../lib/guiListStamp";
 import type { GuiNode } from "../../lib/guiNode";
 import { isNodeSelected, NODE_ID_ATTR } from "../../lib/guiSelection";
 import {
@@ -127,7 +134,8 @@ function isVisualTag(tag: GuiNode["tag"]): boolean {
     tag === "Component" ||
     tag === "Glyph" ||
     tag === "PromptBar" ||
-    tag === "Stack"
+    tag === "Stack" ||
+    tag === "List"
   );
 }
 
@@ -307,6 +315,27 @@ function PromptBarBacking({
   );
 }
 
+/**
+ * The hover note on an element whose `if` or `visible` binding didn't resolve in the
+ * sample model. The preview still draws it (with the waiting ring) so it can be
+ * edited, but the game reads a missing path as nil: an `if` element would be absent
+ * and a `visible` one hidden. Undefined when neither is unresolved.
+ */
+function conditionWaitingNote(node: GuiNode, unresolved: ReadonlySet<string>): string | undefined {
+  const notes: string[] = [];
+  if (unresolved.has("if")) {
+    notes.push(
+      `if="${node.attrs.if}" isn't in the sample model; the game reads it as nil, so this element would be absent. Shown here so it can be edited.`,
+    );
+  }
+  if (unresolved.has("visible")) {
+    notes.push(
+      `visible="${node.attrs.visible}" isn't in the sample model; the game reads it as nil, so this element would be hidden. Shown here so it can be edited.`,
+    );
+  }
+  return notes.length > 0 ? notes.join("\n") : undefined;
+}
+
 /** Map a resolved `textAlign` value to its CSS `text-align`. */
 function cssTextAlign(value: string | undefined): CSSProperties["textAlign"] {
   switch (value?.trim().toUpperCase()) {
@@ -388,6 +417,12 @@ type GuiBoxProps = {
    * wrapper is also `pointer-events-none`; suppressing the id is belt-and-suspenders.
    */
   suppressNodeId?: boolean;
+  /**
+   * LIST CELL only, on a `<Component>` template: the cell's `$item`, `$index` and
+   * `$selected` frames (names without `$`), which the mounted component inherits, as
+   * the game loads a template component in the cell's view.
+   */
+  cellFrames?: Readonly<Record<string, unknown>>;
 };
 
 /**
@@ -464,6 +499,7 @@ const GuiBox = memo(function GuiBox({
   geometryOverride,
   componentRootOverride,
   suppressNodeId,
+  cellFrames,
 }: GuiBoxProps) {
   // Resolve the whole attribute bag once against this box's flat scope: geometry,
   // colors, and text all read off the resolved values, and `unresolved` drives the
@@ -496,13 +532,29 @@ const GuiBox = memo(function GuiBox({
   const boxRef = useRef<HTMLDivElement>(null);
   useTooltipProvider(boxKey, node, boxRef, scope);
 
-  // `visible="false"` (literal or bound) hides the box; any other value shows it.
-  if (attrs.visible?.trim().toLowerCase() === "false") return null;
+  // A List works out its cells from the sample model (lib/guiListStamp.ts). Computed
+  // before the early returns below so the hook order stays fixed.
+  const isList = node.tag === "List";
+  const listStamp = useMemo(() => (isList ? stampList(node, scope) : null), [isList, node, scope]);
+
+  // An `if` that resolved false: the element doesn't exist, so it draws nothing and
+  // takes no place in a Stack (CND-1). An unresolved `if` shows (waiting styling).
+  if (attrs.if === "false") return null;
 
   // Where the box sits and how it lays out its children (lib/guiLayoutCss.ts). A grid
   // cell's geometry is owned by the GridLayout (the template's own position/size are
-  // ignored — design req 4/5); an ordinary box reads its own attrs.
-  const layout = layoutBox(node.tag, attrs, parentLayout, geometryOverride);
+  // ignored — design req 4/5); an ordinary box reads its own attrs. A List laid out as
+  // a stack lays its cells out as a <Stack> does.
+  const layoutTag = isList && node.attrs.layout !== "grid" ? "Stack" : node.tag;
+  const layout = layoutBox(layoutTag, attrs, parentLayout, geometryOverride);
+
+  // `visible="false"` (literal or bound) hides the box; any other value shows it. A
+  // hidden element gives up its place in a Stack, unless `reserve="true"` keeps an
+  // empty slot of its size there.
+  if (attrs.visible?.trim().toLowerCase() === "false") {
+    if (node.attrs.reserve !== "true" || parentLayout.kind !== "stack") return null;
+    return <div aria-hidden style={{ ...layout.style, visibility: "hidden" }} />;
+  }
   const selected = isNodeSelected(node.nodeId, selectedNodeId);
 
   // A prompt bar paints its background and border on the shrunk backing
@@ -526,7 +578,8 @@ const GuiBox = memo(function GuiBox({
   // unbound {token}, a dangling palette name) styles the box distinctly so it
   // reads as "binding waiting for data," not broken — consistent across the
   // preview. Drawn with outline/dashed border + dimming, all stacking-safe.
-  const waiting = unresolved.size > 0;
+  const waiting = unresolved.size > 0 || listStamp?.unresolved === true;
+  const waitingNote = conditionWaitingNote(node, unresolved);
   const textColor = isText ? colorCodeToCss(attrs.color ?? DEFAULT_TEXT_COLOR) : undefined;
   // A Text with no (or no usable) fontSize draws at the game's default, Small.
   const authoredFontSize = Number(attrs.fontSize);
@@ -588,9 +641,7 @@ const GuiBox = memo(function GuiBox({
   const selectedShadow = selected ? "0 0 0 1px rgba(255,255,255,0.6)" : undefined;
   const style: CSSProperties = {
     ...layout.style,
-    ...(isGlyph && glyphGrowsRight
-      ? { width: "max-content", minWidth: layout.style.width }
-      : {}),
+    ...(isGlyph && glyphGrowsRight ? { width: "max-content", minWidth: layout.style.width } : {}),
     backgroundColor,
     // Texture sprite as the box's background image — only set once the data URL
     // has loaded (undefined otherwise, so no background layer / no broken icon).
@@ -634,6 +685,7 @@ const GuiBox = memo(function GuiBox({
       {...(suppressNodeId ? {} : { [NODE_ID_ATTR]: node.nodeId })}
       data-gui-tag={node.tag}
       data-gui-waiting={waiting ? "" : undefined}
+      title={waitingNote}
       className={cn(
         "select-none",
         // Waiting-binding affordance — a dashed amber ring drawn with `outline` (no
@@ -681,6 +733,19 @@ const GuiBox = memo(function GuiBox({
           palette={palette}
           ancestry={ancestry}
           rootOverride={componentRootOverride}
+          childLayout={layout.childLayout}
+          cellFrames={cellFrames}
+        />
+      ) : isList && listStamp ? (
+        <ListCells
+          node={node}
+          stamp={listStamp}
+          scope={scope}
+          palette={palette}
+          selectedNodeId={selectedNodeId}
+          boxKey={boxKey}
+          zOrder={zOrder}
+          ancestry={ancestry}
           childLayout={layout.childLayout}
         />
       ) : (
@@ -741,6 +806,8 @@ type ComponentMountProps = {
   rootOverride?: { item: unknown };
   /** How the `<Component>` box lays out the mounted file's top-level elements. */
   childLayout: ParentLayout;
+  /** A List cell's `$item`/`$index`/`$selected` frames for the child to inherit. */
+  cellFrames?: Readonly<Record<string, unknown>>;
 };
 
 /**
@@ -774,6 +841,7 @@ function ComponentMount({
   ancestry,
   rootOverride,
   childLayout,
+  cellFrames,
 }: ComponentMountProps) {
   // Pure decision first: blank src / cycle are settled with no fetch.
   const decision = mountDecision(node, ancestry);
@@ -799,10 +867,17 @@ function ComponentMount({
   // cell path (caveat 5). viewScope(null) would MISS every token and paint the
   // amber waiting state. Everything else seats the item as the child's fresh View
   // frame, so the child's own `{$.x}` bindings read it.
-  const childScope = useMemo(
-    () => (rootOverride && rootOverride.item === null ? emptyItemScope() : viewScope(childRoot)),
-    [rootOverride, childRoot],
-  );
+  // A List cell's component also sees the cell's `$item`/`$index`/`$selected`, and the
+  // child file's own `<List id>`s publish `$<id>` into its view.
+  const entryRootForScope = entry.status === "ok" ? entry.root : null;
+  const childScope = useMemo(() => {
+    let s =
+      rootOverride && rootOverride.item === null && !cellFrames
+        ? emptyItemScope()
+        : viewScope(childRoot);
+    if (cellFrames) s = namedScope(s, cellFrames);
+    return entryRootForScope ? withListScopes(entryRootForScope, s) : s;
+  }, [rootOverride, childRoot, cellFrames, entryRootForScope]);
   // The child mounts as its own little stage: its boxes are positioned/ordered within
   // THIS <Component> box. A nested z-order map ranks the child's own boxes among their
   // siblings. Memoized on the child tree + root: this full tree walk + sort ran once
@@ -999,6 +1074,104 @@ const GridLayoutExpansion = memo(function GridLayoutExpansion({
     </div>
   );
 });
+
+type ListCellsProps = {
+  /** The `<List>` node: one cell template and an optional `<Empty>`. */
+  node: GuiNode;
+  stamp: ListStamp;
+  /** The List's own scope (its view): each cell layers `$item`/`$index`/`$selected` on it. */
+  scope: ResolveScope;
+  palette: Palette;
+  selectedNodeId: string | null;
+  boxKey: BoxKey;
+  zOrder: ZOrderMap;
+  ancestry: ReadonlySet<string>;
+  /** How the List box lays out its children: a Stack's flex, or a box for a grid. */
+  childLayout: ParentLayout;
+};
+
+/**
+ * A `<List>`'s cells (step 4a, bindings LLD §5), stamped from the sample model by
+ * {@link stampList}: one cell per item on the page shown, or the `<Empty>` child while
+ * the collection has none. A stack List's cells are flex items of the List box, as a
+ * Stack's children are; a grid List places them in `columns`, row by row, at
+ * `col * (cellSize + gutter)` (the game's List fills rows first, unlike its
+ * GridLayout). Like GridLayout cells, cells aren't selectable (no `data-node-id`); the
+ * `<Empty>` child is, since it's one element.
+ *
+ * A `<Component>` template without `data` gets the item as its model, and inherits
+ * the cell's frames, as the game seeds it; with `data`, the data resolves in the cell.
+ */
+function ListCells({
+  node,
+  stamp,
+  scope,
+  palette,
+  selectedNodeId,
+  boxKey,
+  zOrder,
+  ancestry,
+  childLayout,
+}: ListCellsProps) {
+  const template = node.children.find((c) => c.tag !== "Empty");
+  const empty = node.children.find((c) => c.tag === "Empty");
+  if (stamp.showEmpty) {
+    return empty ? (
+      <GuiBox
+        node={empty}
+        selectedNodeId={selectedNodeId}
+        scope={scope}
+        palette={palette}
+        boxKey={makeBoxKey(boxKey, empty.nodeId)}
+        zOrder={zOrder}
+        ancestry={ancestry}
+        parentLayout={childLayout}
+      />
+    ) : null;
+  }
+  if (!template) return null;
+  const isComponent = template.tag === "Component";
+  const seedsComponent = isComponent && template.attrs.data === undefined;
+  const grid = node.attrs.layout === "grid";
+  const columnsDim = parseGridDimension(node.attrs.columns);
+  const columns = columnsDim.kind === "count" ? columnsDim.value : 1;
+  const cellSize = node.attrs.cellSize?.trim() ? node.attrs.cellSize : DEFAULT_CELL_SIZE;
+  const gutter = parseGutter(node.attrs.gutter);
+  const cells = stamp.cells.map((cell, i) => {
+    const key = `${template.nodeId}#${cell.index}`;
+    const frames = { item: cell.item, index: cell.index, selected: cell.selected };
+    const geometry = grid ? cellGeometryFixed(i, columns, cellSize, gutter.x, gutter.y) : null;
+    return (
+      <GuiBox
+        key={key}
+        node={template}
+        selectedNodeId={null}
+        scope={templateCellScope(scope, template, cell)}
+        palette={palette}
+        boxKey={makeBoxKey(boxKey, key)}
+        zOrder={zOrder}
+        ancestry={ancestry}
+        parentLayout={grid ? ROOT_LAYOUT : childLayout}
+        geometryOverride={
+          geometry ? { position: geometry.position, size: geometry.size } : undefined
+        }
+        componentRootOverride={seedsComponent ? { item: cell.item } : undefined}
+        cellFrames={isComponent ? frames : undefined}
+        suppressNodeId
+      />
+    );
+  });
+  if (!grid) return <>{cells}</>;
+  const pad = childLayout.kind === "stack" ? NO_INSET : childLayout.pad;
+  return (
+    <div
+      className="pointer-events-none absolute"
+      style={{ inset: `${pad[1]}px ${pad[2]}px ${pad[3]}px ${pad[0]}px` }}
+    >
+      {cells}
+    </div>
+  );
+}
 
 /** The tooltip overlay's z-index — above every ranked box (whose z-indices are small). */
 const TOOLTIP_Z = 2_147_483_000;
@@ -1276,7 +1449,7 @@ export function GuiPreview({
   // bindings against this one model object. Memoized on `model` so a pan/zoom/selection
   // re-render (which leaves the model untouched) reuses the same scope object —
   // keeping it referentially stable so the content memo below can rely on it.
-  const scope = useMemo(() => viewScope(model), [model]);
+  const scope = useMemo(() => withListScopes(root, viewScope(model)), [root, model]);
   // Nested z-order: compute the `boxKey → z-index` map (each box ranked among its
   // siblings by resolved `layer`, ties → document order) up front, then hand it
   // down so each box can apply its rank. The flatten mirrors this render's tree, so

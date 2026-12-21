@@ -91,13 +91,23 @@ export function allowedChildTags(parent: GuiNode): GuiTag[] {
   switch (parent.tag) {
     case "View":
     case "Panel":
+    case "Empty":
     case "Glyph": {
       // Visual container: any box-producing child plus a single <GridLayout>.
-      const boxes: GuiTag[] = ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack"];
-      return hasGrid ? boxes : [...boxes, "GridLayout"];
+      const boxes: GuiTag[] = ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack", "List"];
+      return hasGrid || parent.tag === "Empty" ? boxes : [...boxes, "GridLayout"];
     }
     case "Stack":
-      return ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack"];
+      return ["Panel", "Text", "Component", "Glyph", "PromptBar", "Stack", "List"];
+    case "List": {
+      // One cell template while it has none, and one <Empty> while it has none.
+      const hasTemplate = parent.children.some((c) => c.tag !== "Empty");
+      const hasEmpty = parent.children.some((c) => c.tag === "Empty");
+      return [
+        ...(hasTemplate ? [] : (["Panel", "Text", "Component", "Glyph", "Stack"] as GuiTag[])),
+        ...(hasEmpty ? [] : (["Empty"] as GuiTag[])),
+      ];
+    }
     case "Text":
       // A <Text> is a LEAF: it carries text content and cannot hold child elements
       // (nesting children under a <Text> is a parse error in the runtime). Empty.
@@ -182,8 +192,11 @@ export function makeChildNode(
   parentAttrs?: Readonly<Record<string, string>>,
 ): GuiNode {
   const node: GuiNode = { nodeId: mintNodeId(), tag, attrs: {}, children: [] };
-  // A child laid out by a grid does not own its own geometry — omit defaults.
-  const underGrid = parentTag === "GridLayout";
+  // A child laid out by a grid (a GridLayout's, or a grid List's template) does not
+  // own its own geometry — omit defaults.
+  const underGrid =
+    parentTag === "GridLayout" ||
+    (parentTag === "List" && parentAttrs?.layout === "grid" && tag !== "Empty");
   const parentAuto = parentAttrs ? staticAutoAxes({ ...node, attrs: parentAttrs }) : null;
   const inAutoParent = parentAuto !== null && (parentAuto.w || parentAuto.h);
   switch (tag) {
@@ -248,6 +261,23 @@ export function makeChildNode(
       node.attrs = underGrid
         ? { direction: "vertical", spacing: "4" }
         : { position: "0,0,0,0", size: "0,0,200,100", direction: "vertical", spacing: "4" };
+      break;
+    case "List":
+      // A stack List over `{$.items}` with a template row, so it loads as soon as
+      // it's added (the game refuses a List with no template).
+      node.attrs = {
+        position: "0,0,0,0",
+        size: "0,0,300,200",
+        items: "{$.items}",
+        direction: "vertical",
+        spacing: "4",
+      };
+      node.children = [
+        { nodeId: mintNodeId(), tag: "Panel", attrs: { size: "1,0,0,40" }, children: [] },
+      ];
+      break;
+    case "Empty":
+      node.attrs = { position: "0,0,0,0", size: "1,0,0,40" };
       break;
     case "View":
       // A <View> is never created as a child (it is top-level only); guarded by
@@ -492,7 +522,9 @@ export function adaptToParent(node: GuiNode, parent: GuiNode): GuiNode {
     delete attrs.margin;
     delete attrs.pivot;
     const across =
-      parent.attrs.direction === "horizontal" ? ["top", "center", "bottom"] : ["left", "center", "right"];
+      parent.attrs.direction === "horizontal"
+        ? ["top", "center", "bottom"]
+        : ["left", "center", "right"];
     if (attrs.anchor !== undefined && !across.includes(attrs.anchor)) delete attrs.anchor;
     if (attrs.position !== undefined && !attrs.position.includes("{")) {
       const parts = attrs.position.split(",");

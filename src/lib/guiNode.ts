@@ -22,7 +22,9 @@
  * shows the button or key for its `binding`; a `<PromptBar>` is a Panel whose
  * `<Prompt action label/>` children the loader expands into glyph + label pairs.
  * `Stack` came with step 2a (`lld_viewport_layout.md` §4): an element that places its
- * children one after another.
+ * children one after another. `List` and `Empty` came with step 4a (bindings LLD §5):
+ * a `<List>` stamps its one template child per item of a bound collection, and shows
+ * its optional `<Empty>` child (a Panel) while there are none.
  */
 export type GuiTag =
   | "View"
@@ -33,7 +35,9 @@ export type GuiTag =
   | "Glyph"
   | "PromptBar"
   | "Prompt"
-  | "Stack";
+  | "Stack"
+  | "List"
+  | "Empty";
 
 /** The modeled tags, as a runtime set for parse-time validation. */
 const KNOWN_TAGS = new Set<GuiTag>([
@@ -46,6 +50,8 @@ const KNOWN_TAGS = new Set<GuiTag>([
   "PromptBar",
   "Prompt",
   "Stack",
+  "List",
+  "Empty",
 ]);
 
 /**
@@ -100,6 +106,12 @@ export type GuiNode = {
    * an element with no children, inside its body). Absent when there are none.
    */
   trailingComments?: string[];
+  /**
+   * A blank line sat before this element (before its leading comments, when it has
+   * any). Kept so a hand-spaced file (`dev/anim8_test.xml`) saves unchanged. Absent
+   * when there was none.
+   */
+  blankBefore?: true;
   /** Root only: XML comments after the closing `</View>`. Absent when there are none. */
   afterComments?: string[];
 };
@@ -129,10 +141,17 @@ export class GuiParseError extends Error {
 // Parse
 // ---------------------------------------------------------------------------
 
+/** `blankBefore`: the whitespace before the token held a blank line. */
 type Token =
-  | { kind: "open"; tag: string; attrs: Record<string, string>; selfClosing: boolean }
+  | {
+      kind: "open";
+      tag: string;
+      attrs: Record<string, string>;
+      selfClosing: boolean;
+      blankBefore: boolean;
+    }
   | { kind: "close"; tag: string }
-  | { kind: "comment"; text: string };
+  | { kind: "comment"; text: string; blankBefore: boolean };
 
 const NAME_START = /[A-Za-z_:]/;
 const NAME_CHAR = /[A-Za-z0-9_:.-]/;
@@ -147,6 +166,8 @@ function tokenize(xml: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   const n = xml.length;
+  // Whether the whitespace since the last tag held a blank line (two line breaks).
+  let blank = false;
 
   while (i < n) {
     if (xml[i] !== "<") {
@@ -159,8 +180,11 @@ function tokenize(xml: string): Token[] {
           `Unexpected text content outside of a tag: ${JSON.stringify(text.trim())}`,
         );
       }
+      blank = /\n[ \t\r]*\n/.test(text);
       continue;
     }
+    const blankBefore = blank;
+    blank = false;
 
     // Comments are kept (see GuiNode.comments); declarations / processing
     // instructions are skipped wholesale.
@@ -169,7 +193,11 @@ function tokenize(xml: string): Token[] {
       if (end === -1) throw new GuiParseError("Unterminated comment");
       // CRLF inside a multi-line comment becomes LF, matching the "\n" the
       // serializer joins lines with, so a save doesn't write mixed line endings.
-      tokens.push({ kind: "comment", text: xml.slice(i + 4, end).replace(/\r\n/g, "\n") });
+      tokens.push({
+        kind: "comment",
+        text: xml.slice(i + 4, end).replace(/\r\n/g, "\n"),
+        blankBefore,
+      });
       i = end + 3;
       continue;
     }
@@ -245,7 +273,7 @@ function tokenize(xml: string): Token[] {
     }
     if (xml[i] !== ">") throw new GuiParseError(`Malformed tag <${tag}>`);
     i += 1; // consume '>'
-    tokens.push({ kind: "open", tag, attrs, selfClosing });
+    tokens.push({ kind: "open", tag, attrs, selfClosing, blankBefore });
   }
 
   return tokens;
@@ -388,6 +416,10 @@ export function parseGui(xml: string): GuiNode {
       children: [],
     };
     if (comments.length > 0) node.comments = comments;
+    // The blank line, if any, sits before the first of the comments taken just before
+    // this element (or before the element itself).
+    const first = tokens[pos - 1 - comments.length];
+    if (first && first.kind !== "close" && first.blankBefore) node.blankBefore = true;
 
     if (token.selfClosing) return node;
 
@@ -479,6 +511,7 @@ export function serializeGui(root: GuiNode): string {
       .map(([key, value]) => ` ${key}="${escapeXml(value)}"`)
       .join("");
 
+    if (node.blankBefore) lines.push("");
     writeComments(node.comments, pad);
     if (node.children.length === 0 && !node.trailingComments?.length) {
       lines.push(`${pad}<${node.tag}${attrs}/>`);

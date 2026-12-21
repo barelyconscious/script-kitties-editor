@@ -19,13 +19,13 @@
  * Pure: no React, no IO. The palette and the asset lookups come in as options.
  */
 
+import { compileAttribute, compileBinding } from "./guiBindingEval";
 import {
   anchorPoint,
   containsBinding,
   DIM_FORMAT,
   gameTrim,
   isSingleBinding,
-  isWholeBinding,
   MAX_LAYOUT_PIXELS,
   parseDim,
   parseDoubles,
@@ -33,6 +33,7 @@ import {
   SIZE_DIM_FORMAT,
 } from "./guiDim";
 import { BINDING_NAMES, isKnownBinding } from "./guiGlyph";
+import { listsInView } from "./guiListStamp";
 import type { GuiNode } from "./guiNode";
 
 /** One problem the game would refuse the file for. */
@@ -85,12 +86,32 @@ export type AssetLookup = {
 };
 
 const STACK = "Stack";
+const LIST = "List";
 
 /** The `Panel`-built tags `CheckLayoutNode` treats alike. */
 function isPanelLike(tag: string): boolean {
   return (
-    tag === "Panel" || tag === "Text" || tag === "Glyph" || tag === "PromptBar" || tag === STACK
+    tag === "Panel" ||
+    tag === "Text" ||
+    tag === "Glyph" ||
+    tag === "PromptBar" ||
+    tag === STACK ||
+    tag === LIST
   );
+}
+
+/**
+ * Whether a node lays its children out as a `<Stack>` does (`IsStackLike`): a Stack,
+ * or a `<List>` with `layout="stack"` (its default). Its `wrap` is then flow wrap.
+ */
+function isStackLike(node: GuiNode): boolean {
+  return node.tag === STACK || (node.tag === LIST && node.attrs.layout !== "grid");
+}
+
+/** One static Dim field, as `ParseDoubles`/`ParseInts` with one value read it. */
+function parseDimField(field: string, int: boolean): string {
+  const parsed = int ? parseInts(field, 1) : parseDoubles(field, 1);
+  return parsed.ok ? "" : parsed.problem;
 }
 
 /** The attribute's static value: undefined when absent or bound (`StaticValue`). */
@@ -115,7 +136,12 @@ class Issues {
     const id = node.attrs.id ?? "";
     const element = id === "" ? `<${node.tag}>` : `<${node.tag} id='${id}'>`;
     const where = attr !== null ? ` ${attr}="${node.attrs[attr] ?? ""}"` : "";
-    this.list.push({ nodeId: node.nodeId, attr, message: `${element}${where}: ${problem}`, problem });
+    this.list.push({
+      nodeId: node.nodeId,
+      attr,
+      message: `${element}${where}: ${problem}`,
+      problem,
+    });
   }
 }
 
@@ -143,16 +169,6 @@ export function staticAutoAxes(node: GuiNode): AutoAxes {
   return parsed.ok ? parsed.value.auto : NO_AUTO;
 }
 
-/** One field of a partly bound Dim: a static number or one whole binding (`FieldResolver`). */
-function fieldProblem(field: string, index: number, int: boolean): string {
-  if (!containsBinding(field)) {
-    const parsed = int ? parseInts(field, 1) : parseDoubles(field, 1);
-    return parsed.ok ? "" : `field ${index + 1}: ${parsed.problem}`;
-  }
-  if (isWholeBinding(field)) return "";
-  return `field ${index + 1}: '${field}' isn't a single binding`;
-}
-
 /** A Panel's, Text's or Glyph's position or size: static, or bound (`CheckBindableDim`). */
 function checkBindableDim(node: GuiNode, attr: string, issues: Issues): void {
   const value = node.attrs[attr];
@@ -170,21 +186,9 @@ function checkBindableDim(node: GuiNode, attr: string, issues: Issues): void {
     );
     return;
   }
-  // DimRuntimeBinding::FromExpression: commas mean per-field, else one whole binding.
-  let problem = "";
-  if (value.includes(",")) {
-    const parts = value === "" ? [] : value.split(",").map(gameTrim);
-    if (parts.length !== 4) {
-      problem = `has ${parts.length} comma-separated values, not 4`;
-    } else {
-      problem = parts
-        .map((p, i) => fieldProblem(p, i, i >= 2))
-        .filter((p) => p !== "")
-        .join("; ");
-    }
-  } else if (!isWholeBinding(value)) {
-    problem = "isn't a single binding to a Dim table";
-  }
+  // As the element will compile it (`FAttributeBinding::Compile`): each field a number
+  // or one binding with no formatter or text around it, or one binding for the whole Dim.
+  const problem = compileAttribute(attr, value, parseDimField);
   if (problem !== "") {
     issues.add(
       node,
@@ -315,7 +319,13 @@ function checkColor(node: GuiNode, attr: string, issues: Issues, opts: ValidateO
 }
 
 /** A static `src` or `tooltip` naming a file that has to exist (`CheckAsset`). */
-function checkComponentFile(node: GuiNode, attr: string, what: string, issues: Issues, opts: ValidateOptions): void {
+function checkComponentFile(
+  node: GuiNode,
+  attr: string,
+  what: string,
+  issues: Issues,
+  opts: ValidateOptions,
+): void {
   const value = staticValue(node, attr);
   if (value === undefined || value === "" || !opts.assets) return;
   if (opts.assets.component(value) === null) {
@@ -365,13 +375,34 @@ function checkBindingName(node: GuiNode, attr: string, issues: Issues): void {
   issues.add(node, attr, `isn't a binding name (expected one of ${BINDING_NAMES.join(", ")})`);
 }
 
-/** `{.}` or `{$.path}` (`CheckDataReference`). */
+/** `{.}` or `{$.path}` (`CheckDataReference`): one binding, no formatter or `!`. */
 function checkDataReference(node: GuiNode, attr: string, issues: Issues): void {
   const value = node.attrs[attr];
   if (value === undefined) return;
-  if (value.length < 3 || !value.startsWith("{") || !value.endsWith("}") || !isSingleBinding(value)) {
+  if (
+    value.length < 3 ||
+    !value.startsWith("{") ||
+    !value.endsWith("}") ||
+    !isSingleBinding(value)
+  ) {
     issues.add(node, attr, "isn't a data reference (expected {.} or {$.path})");
+    return;
   }
+  if (value === "{.}") return;
+  const compiled = compileBinding(value, "data");
+  if (!compiled.ok) issues.add(node, attr, `${compiled.problem} (expected {.} or {$.path})`);
+}
+
+/**
+ * A bound attribute's binding as the game's evaluator compiles it (`CheckBinding`): an
+ * unknown formatter, a formatter or text on a whole-value binding, an unclosed brace.
+ * Static values are checked elsewhere; a Dim's binding by {@link checkBindableDim}.
+ */
+function checkBinding(node: GuiNode, attr: string, issues: Issues): void {
+  const value = node.attrs[attr];
+  if (value === undefined || !containsBinding(value)) return;
+  const problem = compileAttribute(attr, value, parseDimField);
+  if (problem !== "") issues.add(node, attr, problem);
 }
 
 /** `overflow` on Text only, never beside a text `wrap` (`CheckOverflow`). */
@@ -418,21 +449,39 @@ function checkElementAttributes(
   for (const attr of ["visible", "enabled", "focusable", "defaultFocus", "tabStrip"]) {
     checkEnum(node, attr, BOOLEAN, issues);
   }
-  // On a Stack, wrap is checked by checkStackAttributes.
-  if (node.tag !== STACK) {
+  // On a Stack (or a stack List), wrap is checked by checkStackAttributes.
+  if (!isStackLike(node)) {
     checkEnum(node, "wrap", ["true", "false", "horizontal", "vertical", "both"], issues);
   }
   checkOverflow(node, issues);
+  for (const attr of ["visible", "enabled", "defaultFocus"]) checkBinding(node, attr, issues);
   if (isComponent) {
     checkDataReference(node, "data", issues);
     return;
   }
+  for (const attr of [
+    "selected",
+    "texture",
+    "text",
+    "color",
+    "backgroundColor",
+    "borderColor",
+    "borderSize",
+    "fontSize",
+    "textAlign",
+    "confirmLabel",
+  ]) {
+    checkBinding(node, attr, issues);
+  }
+  if (!isStackLike(node)) checkBinding(node, "wrap", issues);
+  if (node.tag === "Glyph") checkBinding(node, "binding", issues);
   for (const attr of ["selected", "modal", "hideWithMouse"]) checkEnum(node, attr, BOOLEAN, issues);
   checkEnum(node, "textAlign", ["LEFT", "CENTER", "RIGHT"], issues);
   checkInt(node, "fontSize", 1, 200, "a font size in pixels", issues);
   checkInt(node, "borderSize", 0, 1000, "a border width in pixels", issues);
   checkInt(node, "layer", -1000, 1000, "a whole-number layer", issues);
-  for (const attr of ["color", "backgroundColor", "borderColor"]) checkColor(node, attr, issues, opts);
+  for (const attr of ["color", "backgroundColor", "borderColor"])
+    checkColor(node, attr, issues, opts);
   if ("tooltipData" in node.attrs) checkDataReference(node, "tooltipData", issues);
   if (node.tag === "Glyph") checkBindingName(node, "binding", issues);
 }
@@ -549,7 +598,8 @@ function checkAutoTag(node: GuiNode, issues: Issues): void {
     );
     return;
   }
-  if ("text" in node.attrs || node.tag === "Component") return;
+  // A List's cells are checked with its attributes (checkListAttributes).
+  if ("text" in node.attrs || node.tag === "Component" || node.tag === LIST) return;
   const axis = unsizableAutoAxis(node, auto, node.tag === STACK);
   if (axis !== "") {
     issues.add(
@@ -564,7 +614,11 @@ function checkAutoTag(node: GuiNode, issues: Issues): void {
 function checkNotStackAttributes(node: GuiNode, issues: Issues): void {
   for (const attr of ["direction", "spacing", "align"]) {
     if (attr in node.attrs) {
-      issues.add(node, attr, `is only for <Stack> (expected no ${attr} on a <${node.tag}>)`);
+      issues.add(
+        node,
+        attr,
+        `is only for <Stack> and a <List> laid out as a stack (expected no ${attr} on a <${node.tag}>)`,
+      );
     }
   }
 }
@@ -622,6 +676,305 @@ function checkStackChild(node: GuiNode, stack: GuiNode, issues: Issues): void {
   );
 }
 
+/**
+ * `if` and `reserve` (`CheckConditionAttributes`, bindings LLD §6). `if` takes one bound
+ * condition, as `visible` does, and isn't allowed where something else decides whether
+ * the element exists (`notHere` says why). `reserve` keeps a hidden element's place in
+ * the Stack it's directly in (`stack`).
+ */
+function checkConditionAttributes(
+  node: GuiNode,
+  stack: GuiNode | null,
+  notHere: string | null,
+  issues: Issues,
+): void {
+  const cond = node.attrs.if;
+  if (cond !== undefined) {
+    if (notHere !== null) {
+      issues.add(node, "if", notHere);
+    } else if (!containsBinding(cond)) {
+      issues.add(
+        node,
+        "if",
+        "isn't bound (expected {$.path} or {!$.path}, true while the element should exist; for one that's always there, leave if out)",
+      );
+    } else {
+      const compiled = compileBinding(cond, "bool");
+      if (!compiled.ok) {
+        issues.add(node, "if", `${compiled.problem} (expected {$.path} or {!$.path})`);
+      }
+    }
+  }
+  const reserve = node.attrs.reserve;
+  if (reserve === undefined) return;
+  if (containsBinding(reserve)) {
+    issues.add(node, "reserve", "can't be bound (expected true or false)");
+    return;
+  }
+  checkEnum(node, "reserve", BOOLEAN, issues);
+  if (reserve !== "true") return;
+  if (!stack) {
+    issues.add(
+      node,
+      "reserve",
+      "keeps a hidden element's place in a <Stack> (or a <List> laid out as a stack), but this element isn't directly in one, and elsewhere nothing moves when it hides (expected no reserve)",
+    );
+  }
+  if (cond !== undefined && node.attrs.visible === undefined) {
+    issues.add(
+      node,
+      "reserve",
+      "keeps a hidden element's place, but this element has if and no visible: while if is false it doesn't exist, so it has no place to keep (expected visible=\"{...}\" to hide it in place, or no reserve)",
+    );
+  }
+  const auto = staticAutoAxes(node);
+  if (auto.w || auto.h) {
+    issues.add(
+      node,
+      "reserve",
+      "keeps a hidden element's place at its size, but its size is auto, which would be measured from content a hidden element doesn't evaluate (expected a size in pixels, or relative to the Stack)",
+    );
+  }
+}
+
+/** The scopes a List's id can't publish its counts as (`IsReservedScope`). */
+const RESERVED_SCOPES = new Set(["$", "$app", "$input", "$super", "$item", "$index", "$selected"]);
+
+/** The most cells a `count` builds (`MAX_LIST_COUNT`). */
+export const MAX_LIST_COUNT = 1000;
+
+/** A grid `gutter`: 2 comma-separated whole numbers (`CheckGutter`). */
+function checkGutter(node: GuiNode, issues: Issues): void {
+  const gutter = node.attrs.gutter;
+  if (gutter === undefined) return;
+  const parsed = parseInts(gutter, 2);
+  if (!parsed.ok) {
+    issues.add(node, "gutter", `${parsed.problem} (expected 2 comma-separated pixel gaps: x,y)`);
+  }
+}
+
+/**
+ * A `<List>`'s own attributes and its children (`CheckListAttributes`, bindings LLD §5):
+ * one of items and count; the layout's attributes; paging; key and selectedKey;
+ * exactly one cell template, checked as a Stack child or a grid cell template; and at
+ * most one `<Empty>`.
+ */
+function checkListAttributes(node: GuiNode, issues: Issues, opts: ValidateOptions): void {
+  const a = node.attrs;
+  const hasItems = a.items !== undefined;
+  const hasCount = a.count !== undefined;
+  if (hasItems && hasCount) {
+    issues.add(
+      node,
+      null,
+      'has both items and count (expected one: items="{$.path}" bound to a list, or count for one cell per number)',
+    );
+  }
+  if (!hasItems && !hasCount) {
+    issues.add(
+      node,
+      null,
+      'has neither items nor count (expected items="{$.path}" bound to a Lua array or an engine list, or count)',
+    );
+  }
+  const checkOneValue = (attr: string, type: "data" | "int", expected: string) => {
+    const value = a[attr];
+    if (value === undefined) return;
+    if (!containsBinding(value)) {
+      issues.add(node, attr, `isn't bound (expected ${expected})`);
+      return;
+    }
+    const compiled = compileBinding(value, type);
+    if (!compiled.ok) issues.add(node, attr, `${compiled.problem} (expected ${expected})`);
+  };
+  checkOneValue(
+    "items",
+    "data",
+    "{$.path} to a Lua array or an engine list, such as {$.bag.kittypacks}",
+  );
+  checkOneValue("key", "data", "{$item.path}, a value that tells one item from another");
+  if (hasCount) {
+    if (containsBinding(a.count)) {
+      checkOneValue("count", "int", "{$.path} to a number of cells, or a number");
+    } else {
+      checkInt(node, "count", 0, MAX_LIST_COUNT, "a number of cells", issues);
+    }
+  }
+  if (a.selectedKey !== undefined && containsBinding(a.selectedKey)) {
+    checkOneValue("selectedKey", "data", "{$.path} to the selected item's key");
+  }
+
+  const hasPageSize = a.pageSize !== undefined;
+  if (hasPageSize && containsBinding(a.pageSize)) {
+    issues.add(node, "pageSize", "can't be bound (expected a number of cells per page)");
+  } else {
+    checkInt(node, "pageSize", 1, MAX_LAYOUT_PIXELS, "a number of cells per page", issues);
+  }
+  if (a.page !== undefined) {
+    if (!hasPageSize) issues.add(node, "page", "needs pageSize, the number of cells a page shows");
+    if (containsBinding(a.page)) checkOneValue("page", "int", "{$.path} to a page number from 1");
+    else checkInt(node, "page", 1, MAX_LAYOUT_PIXELS, "a page number from 1", issues);
+  }
+
+  if (containsBinding(a.layout ?? "")) {
+    issues.add(node, "layout", "can't be bound (expected stack or grid)");
+  } else {
+    checkEnum(node, "layout", ["stack", "grid"], issues);
+  }
+  const grid = !isStackLike(node);
+  if (grid) {
+    for (const attr of ["direction", "spacing", "align"]) {
+      if (attr in a) {
+        issues.add(
+          node,
+          attr,
+          'is only for layout="stack" (a grid places its cells by columns, cellSize and gutter)',
+        );
+      }
+    }
+    if (a.columns === undefined) {
+      issues.add(node, null, 'has layout="grid" but no columns (expected columns="N")');
+    } else {
+      checkInt(node, "columns", 1, 1000, "a number of columns", issues);
+    }
+    if (a.cellSize === undefined) {
+      issues.add(
+        node,
+        null,
+        'has layout="grid" but no cellSize (expected cellSize="0,0,w,h", each cell\'s size)',
+      );
+    }
+    checkStaticDim(node, "cellSize", issues, false);
+    checkGutter(node, issues);
+    if ("text" in a) {
+      issues.add(
+        node,
+        "text",
+        "isn't drawn by a <List>, which only holds its cells (expected a <Text> in the template)",
+      );
+    }
+    const auto = staticAutoAxes(node);
+    const cell =
+      a.cellSize !== undefined && !containsBinding(a.cellSize) ? parseDim(a.cellSize) : null;
+    if (
+      cell?.ok &&
+      ((auto.w && cell.value.dim.rel1 !== 0) || (auto.h && cell.value.dim.rel2 !== 0))
+    ) {
+      issues.add(
+        node,
+        "size",
+        "is auto, but cellSize is relative to the List on that axis, so the cells can't give it a size (expected cellSize in pixels, or a size in pixels)",
+      );
+    }
+  } else {
+    for (const attr of ["columns", "cellSize", "gutter"]) {
+      if (attr in a) {
+        issues.add(
+          node,
+          attr,
+          'is only for layout="grid" (a stack places its cells by direction, spacing and align)',
+        );
+      }
+    }
+    checkStackAttributes(node, issues);
+    const auto = staticAutoAxes(node);
+    if (auto.w || auto.h) {
+      const axis = unsizableAutoAxis(node, auto, true);
+      if (axis !== "") {
+        issues.add(
+          node,
+          "size",
+          `is auto in ${axis}, but neither its template nor <Empty> can give it one (expected a template sized in pixels or auto that way, or a ${axis} in pixels)`,
+        );
+      }
+    }
+  }
+
+  const id = a.id ?? "";
+  if (id !== "" && RESERVED_SCOPES.has(`$${id}`)) {
+    issues.add(
+      node,
+      "id",
+      `would publish the list's count and pageCount as $${id}, a scope bindings already use (expected another id)`,
+    );
+  }
+
+  const templates = node.children.filter((c) => c.tag !== "Empty");
+  const empties = node.children.filter((c) => c.tag === "Empty");
+  if (templates.length !== 1) {
+    issues.add(
+      node,
+      null,
+      `has ${templates.length} cell templates (expected exactly 1, plus an optional <Empty>)`,
+    );
+  }
+  if (empties.length > 1) {
+    issues.add(node, null, `has ${empties.length} <Empty> children (expected at most 1)`);
+  }
+  const asStack = grid ? null : node;
+  const template = templates[0];
+  if (template) {
+    if (template.tag === "GridLayout") {
+      issues.add(
+        template,
+        null,
+        "can't be a <List>'s template: a GridLayout adds its cells to its parent (expected a Panel or Component, with the GridLayout inside it)",
+      );
+    } else {
+      checkLayoutNode(template, issues, opts, grid, asStack);
+    }
+    if (!grid && template.attrs.if !== undefined) {
+      issues.add(
+        template,
+        "if",
+        "can't be on a <List>'s cell template: the List makes one cell per item (expected the items filtered in the model, or the if on an element inside the template)",
+      );
+    }
+    if (
+      a.selectedKey !== undefined &&
+      template.attrs.selected !== undefined &&
+      template.tag !== "Component"
+    ) {
+      issues.add(
+        template,
+        "selected",
+        "is set by the List's selectedKey on each cell (expected no selected on the template)",
+      );
+    }
+  }
+  const empty = empties[0];
+  if (empty) {
+    if (empty.attrs.visible !== undefined) {
+      issues.add(
+        empty,
+        "visible",
+        "is set by the List, which shows <Empty> only while it has no items (expected no visible)",
+      );
+    }
+    for (const attr of ["if", "reserve"]) {
+      if (empty.attrs[attr] !== undefined) {
+        issues.add(
+          empty,
+          attr,
+          `isn't allowed on <Empty>, which the List shows only while it has no items (expected no ${attr})`,
+        );
+      }
+    }
+    if (asStack) checkStackChild(empty, asStack, issues);
+    checkNotStackAttributes(empty, issues);
+    checkBindableDim(empty, "position", issues);
+    checkBindableDim(empty, "size", issues);
+    checkAutoTag(empty, issues);
+    checkPlacement(empty, issues);
+    checkElementAttributes(empty, false, issues, opts);
+    for (const child of empty.children) checkLayoutNode(child, issues, opts, false, null);
+  }
+}
+
+/** Why `if` can't be on a grid's cell template. */
+const IF_ON_GRID_TEMPLATE =
+  "can't be on a GridLayout's cell template, or a <List layout=\"grid\">'s: the grid makes one cell per item (expected a <List> with the items filtered in the model, or the if on an element inside the template)";
+
 /** Every element in the subtree under `node`, as `CheckLayoutNode` walks it. */
 function checkLayoutNode(
   node: GuiNode,
@@ -635,7 +988,8 @@ function checkLayoutNode(
   const isComponent = tag === "Component";
   if (stack) checkStackChild(node, stack, issues);
   if (tag === STACK) checkStackAttributes(node, issues);
-  else if (panelLike || isComponent) checkNotStackAttributes(node, issues);
+  // A List checks its own (checkListAttributes, below).
+  else if ((panelLike || isComponent) && tag !== LIST) checkNotStackAttributes(node, issues);
   if (panelLike || isComponent) {
     if (panelLike) {
       checkBindableDim(node, "position", issues);
@@ -647,11 +1001,29 @@ function checkLayoutNode(
     checkAutoTag(node, issues);
     checkPlacement(node, issues);
     checkElementAttributes(node, isComponent, issues, opts);
+    checkConditionAttributes(
+      node,
+      stack,
+      gridTemplate && !stack ? IF_ON_GRID_TEMPLATE : null,
+      issues,
+    );
     if (isComponent) {
       if (!node.attrs.src) issues.add(node, null, "has no src (expected the component's XML file)");
+      // The file is loaded (and validated) by name; a binding would only fail when
+      // the component is built.
+      if (containsBinding(node.attrs.src ?? "")) {
+        issues.add(node, "src", "can't be bound (expected the component's XML file by name)");
+      }
       checkComponentFile(node, "src", "the component's XML file", issues, opts);
     } else {
       checkComponentFile(node, "tooltip", "the tooltip's XML file", issues, opts);
+      if (containsBinding(node.attrs.tooltip ?? "")) {
+        issues.add(
+          node,
+          "tooltip",
+          "can't be bound (expected the tooltip's XML file by name; tooltipData takes the data)",
+        );
+      }
       checkTooltipFile(node, issues, opts);
       checkTexture(node, issues, opts);
     }
@@ -661,14 +1033,18 @@ function checkLayoutNode(
           issues.add(
             node,
             attr,
-            "can't be set on a GridLayout's cell template; the grid places and sizes its cells (cellSize, gutter)",
+            "can't be set on a GridLayout's cell template, or a <List layout=\"grid\">'s; the grid places and sizes its cells (cellSize, gutter)",
           );
         }
       }
     }
     if (tag === "PromptBar") {
       if ("padding" in node.attrs) {
-        issues.add(node, "padding", "isn't supported on a <PromptBar>, which spaces its prompts itself");
+        issues.add(
+          node,
+          "padding",
+          "isn't supported on a <PromptBar>, which spaces its prompts itself",
+        );
       }
       for (const prompt of node.children) {
         if (prompt.tag !== "Prompt") {
@@ -682,24 +1058,37 @@ function checkLayoutNode(
         if (!prompt.attrs.action) {
           issues.add(prompt, null, "has no action (expected a binding name such as UI_SELECT)");
         }
+        for (const attr of ["if", "reserve"]) {
+          if (prompt.attrs[attr] !== undefined) {
+            issues.add(
+              prompt,
+              attr,
+              `isn't read on a <Prompt>, which the bar lays out itself (expected no ${attr})`,
+            );
+          }
+        }
         checkBindingName(prompt, "action", issues);
       }
     }
   } else if (tag === "GridLayout") {
-    checkStaticDim(node, "cellSize", issues, false);
-    const gutter = node.attrs.gutter;
-    if (gutter !== undefined) {
-      const parsed = parseInts(gutter, 2);
-      if (!parsed.ok) {
-        issues.add(node, "gutter", `${parsed.problem} (expected 2 comma-separated pixel gaps: x,y)`);
+    for (const attr of ["if", "reserve"]) {
+      if (node.attrs[attr] !== undefined) {
+        issues.add(
+          node,
+          attr,
+          "isn't allowed on a <GridLayout>, which adds its cells to its parent and has no element of its own (expected it on a <Panel> around the GridLayout)",
+        );
       }
     }
+    checkStaticDim(node, "cellSize", issues, false);
+    checkGutter(node, issues);
     if ("dataCollection" in node.attrs) checkDataReference(node, "dataCollection", issues);
     for (const attr of ["rows", "columns"]) {
       const value = node.attrs[attr];
       if (value === undefined) continue;
       const parsed = parseInts(value, 1);
-      if (!parsed.ok || parsed.value[0] < 0) issues.add(node, attr, "isn't a whole number, 0 or more");
+      if (!parsed.ok || parsed.value[0] < 0)
+        issues.add(node, attr, "isn't a whole number, 0 or more");
     }
     if (node.children.length !== 1) {
       issues.add(
@@ -714,14 +1103,59 @@ function checkLayoutNode(
     issues.add(
       node,
       null,
-      "isn't an element a screen can hold (expected Panel, Text, Glyph, PromptBar, Stack, Component or GridLayout)",
+      tag === "Empty"
+        ? "can only be a <List>'s child (expected <Empty> directly inside a <List>)"
+        : "isn't an element a screen can hold (expected Panel, Text, Glyph, PromptBar, Stack, List, Component or GridLayout)",
     );
     return;
   }
   if (isComponent || tag === "PromptBar") return;
+  // A List's children are a cell template and <Empty>, not elements of its own.
+  if (tag === LIST) {
+    checkListAttributes(node, issues, opts);
+    return;
+  }
   for (const child of node.children) {
     checkLayoutNode(child, issues, opts, false, tag === STACK ? node : null);
   }
+}
+
+/**
+ * Two Lists publishing the same `$<id>` into one view (`GUILoader::GetList`). The view
+ * is the file's, a List's `<Empty>` included; a List's cell template is the cell's own
+ * view, which starts with a copy of the enclosing view's scopes (`MakeCellView`), so a
+ * List there can't reuse an id the enclosing view publishes either (the game fails
+ * that cell's build with the same message). Lists in other component files are other
+ * views and don't clash.
+ */
+function checkListIds(root: GuiNode, inherited: ReadonlySet<string>, issues: Issues): void {
+  const seen = new Set(inherited);
+  for (const list of listsInView(root)) {
+    const id = list.attrs.id;
+    if (seen.has(id)) {
+      issues.add(
+        list,
+        null,
+        `another List in the same view already publishes $${id} (expected each List in a view to have its own id)`,
+      );
+    }
+    seen.add(id);
+  }
+  // Every List of the view, named or not, has a cell template that is a view too.
+  const walk = (node: GuiNode) => {
+    for (const child of node.children) {
+      if (child.tag === "Component") continue;
+      if (child.tag === "List") {
+        for (const c of child.children) {
+          if (c.tag === "Empty") walk(c);
+          else checkListIds({ ...c, children: [c] }, seen, issues);
+        }
+        continue;
+      }
+      walk(child);
+    }
+  };
+  walk(root);
 }
 
 /**
@@ -735,7 +1169,19 @@ export function validateGui(root: GuiNode, opts: ValidateOptions): ValidationIss
     issues.add(root, null, "is the root element (expected <View>)");
     return issues.list;
   }
+  // A file's root isn't an element of its own: a component's conditions go on the
+  // <Component> tag that loads it.
+  for (const attr of ["if", "reserve"]) {
+    if (root.attrs[attr] !== undefined) {
+      issues.add(
+        root,
+        attr,
+        "isn't read on a file's root <View> (expected it on the <Component> tag that loads this file, or on an element inside the View)",
+      );
+    }
+  }
   for (const child of root.children) checkLayoutNode(child, issues, opts, false, null);
+  checkListIds(root, new Set(), issues);
   return issues.list;
 }
 

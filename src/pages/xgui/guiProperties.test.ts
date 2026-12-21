@@ -617,7 +617,6 @@ describe("focus and navigation fields (XGUI v2 step 3)", () => {
     const byName = new Map(fieldsForTag("Panel").map((f) => [f.name, f]));
     for (const name of [
       "focusable",
-      "defaultFocus",
       "tabStrip",
       "hideWithMouse",
       "navUp",
@@ -629,7 +628,7 @@ describe("focus and navigation fields (XGUI v2 step 3)", () => {
     ]) {
       expect(byName.get(name)?.literalOnly, name).toBe(true);
     }
-    for (const name of ["enabled", "selected", "confirmLabel"]) {
+    for (const name of ["enabled", "selected", "confirmLabel", "defaultFocus"]) {
       expect(byName.get(name)?.literalOnly, name).toBeUndefined();
     }
   });

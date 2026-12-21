@@ -381,7 +381,6 @@ describe("step 3 handler lints", () => {
 describe("literal boolean lints (rule 7, step 3 attributes)", () => {
   it.each([
     "focusable",
-    "defaultFocus",
     "tabStrip",
     "hideWithMouse",
   ])("errors on a {token} %s, which as_bool reads pre-binding", (attr) => {
@@ -391,6 +390,10 @@ describe("literal boolean lints (rule 7, step 3 attributes)", () => {
   it("accepts the clean literals the game's screens use", () => {
     expect(lint(node("Panel", { focusable: "false", defaultFocus: "true" }))).toEqual([]);
     expect(lint(node("Panel", { tabStrip: "true", hideWithMouse: "true" }))).toEqual([]);
+  });
+
+  it("leaves a bound defaultFocus alone (it binds since step 4a: a List's {$selected})", () => {
+    expect(lint(node("Panel", { defaultFocus: "{$selected}" }))).toEqual([]);
   });
 
   it("leaves the bindable enabled/selected/confirmLabel alone", () => {
@@ -424,4 +427,3 @@ describe("navigation lints (rule 12)", () => {
     expect(lint(node("Text", { wrap: "true" }))).toEqual([]);
   });
 });
-

@@ -316,7 +316,8 @@ const NAV_WRAP_OPTIONS = ["horizontal", "vertical", "both"] as const;
  *    a tooltip or onFocus). Read with as_bool, pre-binding. On a `<Component>` it goes
  *    to the component's top-level elements.
  *  - `defaultFocus` — where focus starts when the screen or a modal opens; on a
- *    container or `<Component>` it marks every focusable element inside.
+ *    container or `<Component>` it marks every focusable element inside. Bindable
+ *    since step 4a (a List template's `defaultFocus="{$selected}"`).
  *  - `enabled` — bindable; a disabled element stays focusable (so its tooltip can say
  *    why) but confirm and click do nothing.
  *  - `navUp`/`navDown`/`navLeft`/`navRight` — the id a direction goes to from here,
@@ -328,13 +329,7 @@ const NAV_WRAP_OPTIONS = ["horizontal", "vertical", "both"] as const;
  */
 const NAV_FIELDS: readonly PropertyField[] = [
   { name: "focusable", label: "focusable", kind: "boolean", group: FOCUS_GROUP, literalOnly: true },
-  {
-    name: "defaultFocus",
-    label: "defaultFocus",
-    kind: "boolean",
-    group: FOCUS_GROUP,
-    literalOnly: true,
-  },
+  { name: "defaultFocus", label: "defaultFocus", kind: "boolean", group: FOCUS_GROUP },
   { name: "enabled", label: "enabled", kind: "boolean", group: FOCUS_GROUP },
   { name: "navUp", label: "navUp", kind: "text", group: FOCUS_GROUP, literalOnly: true },
   { name: "navDown", label: "navDown", kind: "text", group: FOCUS_GROUP, literalOnly: true },
@@ -486,6 +481,52 @@ const STACK_FIELDS: readonly PropertyField[] = [
   { name: "wrap", label: "wrap", kind: "enum", literalOnly: true, options: ["true", "false"] },
 ];
 
+/** The group key for the step 4a condition attributes. */
+export const CONDITION_GROUP = "Conditions";
+
+/**
+ * `if` and `reserve` (bindings LLD §6; worlds-cpp `CheckConditionAttributes`): `if`
+ * takes one bound condition (`{$.x}` or `{!$.x}`) and the element exists only while
+ * it's true; `reserve="true"` keeps a hidden element's place in the Stack (or stack
+ * List) it's directly in.
+ */
+const CONDITION_FIELDS: readonly PropertyField[] = [
+  { name: "if", label: "if", kind: "text", group: CONDITION_GROUP },
+  {
+    name: "reserve",
+    label: "reserve",
+    kind: "enum",
+    group: CONDITION_GROUP,
+    literalOnly: true,
+    options: ["true", "false"],
+  },
+];
+
+/**
+ * A `<List>`'s own attributes (bindings LLD §5; worlds-cpp `CheckListAttributes`):
+ * `items` (or a static or bound `count`), the optional `key` and `selectedKey`, the
+ * layout (a stack takes {@link STACK_FIELDS}, a grid `columns`, `cellSize` and
+ * `gutter`) and paging (`pageSize`, a bindable `page`).
+ */
+const LIST_FIELDS: readonly PropertyField[] = [
+  { name: "items", label: "items", kind: "binding" },
+  { name: "count", label: "count", kind: "text" },
+  { name: "key", label: "key", kind: "text" },
+  { name: "selectedKey", label: "selectedKey", kind: "text" },
+  {
+    name: "layout",
+    label: "layout",
+    kind: "enum",
+    literalOnly: true,
+    options: ["stack", "grid"],
+  },
+  { name: "columns", label: "columns", kind: "int", literalOnly: true },
+  { name: "cellSize", label: "cellSize", kind: "compound", literalOnly: true },
+  { name: "gutter", label: "gutter", kind: "list", literalOnly: true, parts: ["x", "y"] },
+  { name: "pageSize", label: "pageSize", kind: "int", literalOnly: true },
+  { name: "page", label: "page", kind: "int" },
+];
+
 // ---------------------------------------------------------------------------
 // Binding normalization (data / dataCollection / tooltipData)
 // ---------------------------------------------------------------------------
@@ -544,7 +585,7 @@ export function fieldsForTag(
   parentTag?: GuiTag,
   parentAttrs?: Readonly<Record<string, string>>,
 ): PropertyField[] {
-  const fields = fieldsForTagInner(tag);
+  const fields = [...fieldsForTagInner(tag), ...(CONDITION_TAGS.has(tag) ? CONDITION_FIELDS : [])];
   if (parentTag === "GridLayout") {
     // The grid places and sizes its cells; the game refuses placement on a template.
     const owned = new Set(["position", "size", "margin", "anchor", "pivot"]);
@@ -563,6 +604,17 @@ export function fieldsForTag(
   }
   return fields;
 }
+
+/** The tags that take `if` and `reserve` (every element `CheckLayoutNode` builds). */
+const CONDITION_TAGS = new Set<GuiTag>([
+  "Panel",
+  "Text",
+  "Component",
+  "Glyph",
+  "PromptBar",
+  "Stack",
+  "List",
+]);
 
 function fieldsForTagInner(tag: GuiTag): PropertyField[] {
   switch (tag) {
@@ -588,6 +640,30 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
         { name: "size", label: "size", kind: "compound" },
         { name: "texture", label: "texture", kind: "sprite" },
         ...BOX_LOOK_FIELDS,
+        ...PLACEMENT_FIELDS,
+        ...INTERACTION_FIELDS,
+        ...ELEMENT_FOCUS_FIELDS,
+      ];
+    case "List":
+      // A Panel-like box that stamps its template per item (step 4a, LLD §5).
+      return [
+        { name: "position", label: "position", kind: "compound" },
+        { name: "size", label: "size", kind: "compound" },
+        ...LIST_FIELDS,
+        ...STACK_FIELDS,
+        { name: "texture", label: "texture", kind: "sprite" },
+        ...BOX_LOOK_FIELDS,
+        ...PLACEMENT_FIELDS,
+        ...INTERACTION_FIELDS,
+        ...ELEMENT_FOCUS_FIELDS.filter((f) => f.name !== "wrap"),
+      ];
+    case "Empty":
+      // A Panel the List shows while it has no items; the List owns its visibility.
+      return [
+        { name: "position", label: "position", kind: "compound" },
+        { name: "size", label: "size", kind: "compound" },
+        { name: "texture", label: "texture", kind: "sprite" },
+        ...BOX_LOOK_FIELDS.filter((f) => f.name !== "visible"),
         ...PLACEMENT_FIELDS,
         ...INTERACTION_FIELDS,
         ...ELEMENT_FOCUS_FIELDS,

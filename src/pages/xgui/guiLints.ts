@@ -38,8 +38,8 @@
  *     relative width/height) → WARNING (tooltips should size in pixels).
  *  6. The referenced tooltip component declares a controller → WARNING (v1
  *     tooltip components are presentation-only; the controller won't run).
- *  7. A `{token}` in a literal-only boolean (`modal`, `focusable`, `defaultFocus`,
- *     `tabStrip`, `hideWithMouse`) → ERROR: the load check lets a bound value through,
+ *  7. A `{token}` in a literal-only boolean (`modal`, `focusable`, `tabStrip`,
+ *     `hideWithMouse`) → ERROR: the load check lets a bound value through,
  *     but it's read pre-binding via pugixml `as_bool`, so it never resolves.
  *  8. A BARE `{token}` (grid-item scope) in a presentational attr OUTSIDE any
  *     GridLayout child subtree → WARNING (bare only resolves for a grid item; the

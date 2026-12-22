@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import type { Creature } from "@/lib/creature";
+import { battleBakeHint, type Creature, isBattleBake } from "@/lib/creature";
 import { useEnumValues } from "@/lib/registry";
 
 /**
@@ -61,8 +61,10 @@ export function CreatureIdentityFields({
             value={creature.sprite}
             disabled={disabled}
             container={portalContainer}
+            exclude={isBattleBake}
             onChange={(name) => set("sprite", name)}
           />
+          <p className="text-muted-foreground text-xs">{battleBakeHint(creature.id)}</p>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="creature-rarity" className="text-xs">

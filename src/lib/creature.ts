@@ -34,6 +34,17 @@ export function sameCreature(a: Creature, b: Creature): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** Whether a sprite is a 32-px battle bake. The game derives a bake's name from the
+ *  full-size sprite's, so a creature must never name the bake itself. */
+export function isBattleBake(sprite: string): boolean {
+  return /_32(\.png)?$/.test(sprite);
+}
+
+/** What the user must do by hand before the game accepts new or changed creature art. */
+export function battleBakeHint(id: string): string {
+  return `After adding or changing this creature's art, run "python tools/art/battle.py bake ${id || "<id>"}" in the game repo, or the game won't start.`;
+}
+
 /** Highest level we project to in the progression chart / previews. */
 export const MAX_LEVEL = 25;
 

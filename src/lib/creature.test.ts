@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Creature, populationWithDraft } from "./creature";
+import { battleBakeHint, type Creature, isBattleBake, populationWithDraft } from "./creature";
 
 function creature(id: string, attack: number): Creature {
   return {
@@ -16,6 +16,24 @@ function creature(id: string, attack: number): Creature {
     abilitiesByLevel: [],
   };
 }
+
+describe("battle bakes", () => {
+  it("recognizes bakes and leaves full-size sprites alone", () => {
+    for (const bake of ["bitlynx_32.png", "adaline_anim_32.png", "bitlynx_32"]) {
+      expect(isBattleBake(bake), bake).toBe(true);
+    }
+    for (const master of ["bitlynx.png", "bitlynx", "tile_132.png", "x_32_alt.png"]) {
+      expect(isBattleBake(master), master).toBe(false);
+    }
+  });
+
+  it("names the creature in the bake command, or a placeholder before it has an id", () => {
+    expect(battleBakeHint("bitlynx")).toBe(
+      `After adding or changing this creature's art, run "python tools/art/battle.py bake bitlynx" in the game repo, or the game won't start.`,
+    );
+    expect(battleBakeHint("")).toContain("battle.py bake <id>");
+  });
+});
 
 describe("populationWithDraft", () => {
   const pop = [creature("a", 10), creature("b", 20), creature("c", 30)];

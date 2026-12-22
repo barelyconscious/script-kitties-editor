@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { battleBakeHint } from "@/lib/creature";
 import { useEnumValues } from "@/lib/registry";
 import { type GameObject, type GameObjectType, GROUP_LABELS, GROUP_ORDER } from "./gameObjects";
 import { createObject } from "./newObject";
@@ -258,6 +259,9 @@ export function NewObjectModal({
                 aria-invalid={!!errors.id}
               />
               {errors.id && <p className="text-destructive text-xs">{errors.id}</p>}
+              {form.type === "Creature" && (
+                <p className="text-muted-foreground text-xs">{battleBakeHint(form.id.trim())}</p>
+              )}
             </div>
           )}
 

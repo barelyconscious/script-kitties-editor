@@ -412,7 +412,7 @@ const enums = (): ApiItem[] => [
     type: "enum",
     tags: ["battle"],
     documentation:
-      "The element of an action's damage. (C++ enum, CombatLuaRegistration.cpp.) The old name `SpellSchool` is still registered as the same table for one release so older scripts load; write `Element` in new scripts.",
+      "The element of an action's damage. (C++ enum, CombatLuaRegistration.cpp.)",
     members: [
       {
         name: "PHYSICAL",
@@ -684,7 +684,7 @@ const enums = (): ApiItem[] => [
         name: "element",
         type: "property",
         documentation:
-          "The element of a DAMAGE action (DoDamage's second argument). The game still reads the old key `spellSchool` for one release.",
+          "The element of a DAMAGE action (DoDamage's second argument).",
         detail: "Element",
       },
       {

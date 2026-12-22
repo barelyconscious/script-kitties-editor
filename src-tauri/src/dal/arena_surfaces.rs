@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf, sync::Arc};
 
 use crate::{
-    dal::{atomic_write, serialize_pretty, Dal},
+    dal::{records::save_record, Dal},
     model::ArenaSurface,
 };
 
@@ -38,25 +38,13 @@ impl Dal {
         // current contents rather than the possibly-stale cache. Surfaces are
         // keyed by `kind` (not `id` like other domains) — that's the engine's
         // lookup key — so the upsert and sort both use it.
-        let mut list: Vec<ArenaSurface> = if path.exists() {
-            let contents = fs::read_to_string(&path)
-                .map_err(|e| format!("failed to read {}: {}", path.display(), e))?;
-            serde_json::from_str(&contents)
-                .map_err(|e| format!("failed to parse {}: {}", path.display(), e))?
+        let contents = if path.exists() {
+            fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read {}: {}", path.display(), e))?
         } else {
-            Vec::new()
+            "[]".to_string()
         };
-
-        if let Some(existing) = list.iter_mut().find(|s| s.kind == surface.kind) {
-            *existing = surface;
-        } else {
-            list.push(surface);
-        }
-        list.sort_by(|a, b| a.kind.cmp(&b.kind));
-
-        let buf = serialize_pretty(&list)?;
-        atomic_write(&path, &buf)?;
-
+        let list = save_record(&path, &contents, surface, |r| &r.kind)?;
         self.arena_surfaces.insert((), Arc::new(list));
 
         // Register-on-save: unlike the other domain files (which ship pre-catalogued

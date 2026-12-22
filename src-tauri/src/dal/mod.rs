@@ -31,6 +31,9 @@ pub mod item_drops;
 pub mod items;
 pub mod packs;
 pub mod palette;
+mod records;
+#[cfg(test)]
+mod save_tests;
 pub mod scripts;
 pub mod seasons;
 pub mod sprites;

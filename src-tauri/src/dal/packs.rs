@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf, sync::Arc};
 
 use crate::{
-    dal::{atomic_write, serialize_pretty, Dal},
+    dal::{records::save_record, Dal},
     model::Pack,
 };
 
@@ -35,25 +35,13 @@ impl Dal {
 
         // Re-read from disk (tolerating a missing file) so we upsert into the
         // current contents rather than the possibly-stale cache.
-        let mut list: Vec<Pack> = if path.exists() {
-            let contents = fs::read_to_string(&path)
-                .map_err(|e| format!("failed to read {}: {}", path.display(), e))?;
-            serde_json::from_str(&contents)
-                .map_err(|e| format!("failed to parse {}: {}", path.display(), e))?
+        let contents = if path.exists() {
+            fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read {}: {}", path.display(), e))?
         } else {
-            Vec::new()
+            "[]".to_string()
         };
-
-        if let Some(existing) = list.iter_mut().find(|p| p.id == pack.id) {
-            *existing = pack;
-        } else {
-            list.push(pack);
-        }
-        list.sort_by(|a, b| a.id.cmp(&b.id));
-
-        let buf = serialize_pretty(&list)?;
-        atomic_write(&path, &buf)?;
-
+        let list = save_record(&path, &contents, pack, |r| &r.id)?;
         self.packs.insert((), Arc::new(list));
         Ok(())
     }

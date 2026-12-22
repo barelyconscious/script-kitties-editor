@@ -33,23 +33,15 @@ type ArenaSurfaceWire = {
   tags?: string[];
 };
 
-const toEntity = (w: ArenaSurfaceWire): ArenaSurface => ({
-  id: w.kind,
-  name: w.name,
-  sprite: w.sprite,
-  script: w.script,
-  description: w.description,
-  tags: w.tags ?? [],
+// Both directions spread the rest of the record, so fields the editor doesn't
+// model reach the save.
+const toEntity = ({ kind, ...rest }: ArenaSurfaceWire): ArenaSurface => ({
+  ...rest,
+  id: kind,
+  tags: rest.tags ?? [],
 });
 
-const toWire = (s: ArenaSurface): ArenaSurfaceWire => ({
-  kind: s.id,
-  name: s.name,
-  description: s.description,
-  sprite: s.sprite,
-  script: s.script,
-  tags: s.tags,
-});
+const toWire = ({ id, ...rest }: ArenaSurface): ArenaSurfaceWire => ({ ...rest, kind: id });
 
 // SINGLE SOURCE OF TRUTH for the arena-surface edit schema. Consumed by both the
 // Data Tables page (ArenaSurfacesDataTable) and the Workbench DATA pane. `id` is

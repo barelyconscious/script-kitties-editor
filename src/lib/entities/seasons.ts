@@ -62,25 +62,24 @@ export function loadSeasons(): Promise<Season[]> {
  * with no overrides serializes as just `{ "id": … }`.
  */
 export async function saveSeason(season: Season): Promise<void> {
-  const creatures: SeasonCreature[] = season.creatures.map((c) => {
-    const out: SeasonCreature = { id: c.id };
-    if (c.nameOverride?.trim()) out.nameOverride = c.nameOverride;
-    if (c.descriptionOverride?.trim()) out.descriptionOverride = c.descriptionOverride;
-    if (c.spriteOverride?.trim()) out.spriteOverride = c.spriteOverride;
-    const stats = Object.fromEntries(nonZeroStats(c.baseStatsOverride ?? {}));
-    if (Object.keys(stats).length > 0) out.baseStatsOverride = stats;
-    if (c.abilitiesOverride && c.abilitiesOverride.length > 0)
-      out.abilitiesOverride = c.abilitiesOverride;
-    return out;
-  });
-
+  // Copy each member and delete its empty overrides, rather than rebuilding it from
+  // the known keys, so fields the editor doesn't model are kept.
   const stripOverrides = <T extends SeasonAbility | SeasonBiogram>(m: T): T => {
-    const out = { id: m.id } as T;
-    if (m.nameOverride?.trim()) out.nameOverride = m.nameOverride;
-    if (m.descriptionOverride?.trim()) out.descriptionOverride = m.descriptionOverride;
-    if (m.spriteOverride?.trim()) out.spriteOverride = m.spriteOverride;
+    const out = { ...m };
+    if (!out.nameOverride?.trim()) delete out.nameOverride;
+    if (!out.descriptionOverride?.trim()) delete out.descriptionOverride;
+    if (!out.spriteOverride?.trim()) delete out.spriteOverride;
     return out;
   };
+
+  const creatures = season.creatures.map((c) => {
+    const out = stripOverrides(c);
+    const stats = Object.fromEntries(nonZeroStats(c.baseStatsOverride ?? {}));
+    if (Object.keys(stats).length > 0) out.baseStatsOverride = stats;
+    else delete out.baseStatsOverride;
+    if (!out.abilitiesOverride?.length) delete out.abilitiesOverride;
+    return out;
+  });
   const abilities = (season.abilities ?? []).map(stripOverrides);
   const biograms = (season.biograms ?? []).map(stripOverrides);
 

@@ -29,7 +29,12 @@ export type ItemDrop = {
 };
 
 // One table row = an item joined with its loot/economy entry from itemDropTable.
-export type ItemRow = Item & Omit<ItemDrop, "id">;
+export type ItemRow = Item &
+  Omit<ItemDrop, "id"> & {
+    /** Drop-entry fields the editor doesn't model, kept apart from the item's so
+     *  the save returns each to the file it came from. */
+    dropExtras?: Record<string, unknown>;
+  };
 
 // Defaults for an item that has no itemDropTable entry yet (e.g. kittycards).
 // Editing + saving such a row creates its drop entry. Exported so the Workbench
@@ -51,35 +56,36 @@ export async function loadItemRows(): Promise<ItemRow[]> {
   const dropById = new Map(drops.map((d) => [d.id, d]));
   return items.map((item) => {
     const drop = dropById.get(item.id) ?? DEFAULT_DROP;
-    const { rarity, value, minLevel, maxLevel, biomes, dropChance } = drop;
-    return { ...item, rarity, value, minLevel, maxLevel, biomes, dropChance };
+    const {
+      id: _id,
+      rarity,
+      value,
+      minLevel,
+      maxLevel,
+      biomes,
+      dropChance,
+      ...dropExtras
+    } = drop as ItemDrop;
+    return { ...item, rarity, value, minLevel, maxLevel, biomes, dropChance, dropExtras };
   });
 }
 
 // Split the joined row back into its two records and write each.
 export async function saveItemRow(row: ItemRow): Promise<void> {
-  const item: Item = {
-    id: row.id,
-    name: row.name,
-    sprite: row.sprite,
-    script: row.script,
-    description: row.description,
-    itemTags: row.itemTags,
-    // Carried only when set, so items without them save unchanged.
-    ...(row.cost != null ? { cost: row.cost } : {}),
-    ...(row.range != null ? { range: row.range } : {}),
-    ...(row.radius != null ? { radius: row.radius } : {}),
-    ...(row.shape ? { shape: row.shape } : {}),
-  };
+  // Everything that isn't the drop entry's belongs to the item, including fields the
+  // editor doesn't model.
+  const { rarity, value, minLevel, maxLevel, biomes, dropChance, dropExtras, ...item } = row;
+  if (!item.shape) delete item.shape;
   const itemDrop: ItemDrop = {
+    ...dropExtras,
     id: row.id,
-    rarity: row.rarity,
-    value: row.value,
-    minLevel: row.minLevel,
-    maxLevel: row.maxLevel,
-    biomes: row.biomes,
+    rarity,
+    value,
+    minLevel,
+    maxLevel,
+    biomes,
     // Only carry dropChance when present (the "junk" catch-all uses it).
-    ...(row.dropChance != null ? { dropChance: row.dropChance } : {}),
+    ...(dropChance != null ? { dropChance } : {}),
   };
   await invoke("save_item", { item });
   await invoke("save_item_drop", { itemDrop });

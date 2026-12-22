@@ -199,7 +199,9 @@ impl Dal {
                     if old_fp != new_fp {
                         updated.push(key.clone());
                     }
-                    entries.push((key.clone(), asset_entry_value(new_fp)));
+                    let mut entry = old_val.as_object().cloned().unwrap_or_default();
+                    entry.insert("filepath".to_string(), Value::from(new_fp));
+                    entries.push((key.clone(), Value::Object(entry)));
                 }
                 None => removed.push(key.clone()),
             }

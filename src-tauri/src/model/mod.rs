@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 // iteration order churned the whole stats block on every save.
 use std::collections::BTreeMap;
 
+/// The fields of a game record that the editor doesn't model. Every struct saved to
+/// the game's Data files flattens one of these, because a save writes the record back
+/// from the struct and would otherwise drop them.
+pub type ExtraFields = serde_json::Map<String, serde_json::Value>;
+
 /// The GUI color palette AS THE EDITOR HOLDS IT: a flat, **order-preserving** map of
 /// palette name (an identifier, e.g. `TextDefault`) -> color-code string (`r,g,b,a`,
 /// e.g. `185,178,165,255`). This is the app/wire shape the frontend binding pipeline
@@ -29,6 +34,8 @@ pub struct PaletteColor {
     pub g: u8,
     pub b: u8,
     pub a: u8,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,6 +76,8 @@ pub struct Ability {
     pub radius: i32,
     pub max_num_targets: i32,
     pub cost: f64,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -80,6 +89,8 @@ pub struct Biogram {
     pub script: String,
     pub description: String,
     pub tags: Vec<String>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -94,12 +105,14 @@ pub struct Effect {
     /// What reapplying the effect does: "replace", "refresh", "extend" or
     /// "stack" (the engine's `CreatureEffectDataTable::ParseStacking` validates
     /// it; absent means replace). Optional so an effect without it saves without
-    /// it, and so editing any effect keeps another effect's policy.
+    /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stacking: Option<String>,
     /// With `stacking: "stack"`, the most stacks a copy holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_stacks: Option<u32>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// One combat **arena surface** (`Data/arena_surfaces.json`) — a battlefield tile
@@ -126,6 +139,8 @@ pub struct ArenaSurface {
     /// landing) skips `HARMFUL` surfaces; a surface without tags is neutral.
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -142,6 +157,8 @@ pub struct Charm {
     pub script: String,
     pub description: String,
     pub stats: BTreeMap<String, i32>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -155,9 +172,8 @@ pub struct Item {
     pub item_tags: Vec<String>,
     // How the game casts the item as an ability (combat E11-1): AP cost, range,
     // radius and area shape. Optional and skipped when absent, because only
-    // thrown items set them and the DAL rewrites the whole file on save, so an
-    // unmodelled key would be dropped from every item. Numbers stay
-    // serde_json::Number so `1.0` and `5` round-trip as written.
+    // thrown items set them. Numbers stay serde_json::Number so `1.0` and `5`
+    // round-trip as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<serde_json::Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +182,8 @@ pub struct Item {
     pub radius: Option<serde_json::Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<String>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// An entry in `itemDropTable.json` — the loot/economy attributes for an item,
@@ -185,6 +203,8 @@ pub struct ItemDrop {
     pub biomes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_chance: Option<f64>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -192,6 +212,8 @@ pub struct ItemDrop {
 pub struct CreatureLevelUp {
     pub level: i32,
     pub abilities_gained: Vec<String>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -202,9 +224,7 @@ pub struct Creature {
     pub sprite: String,
     // Aseprite animation group file (e.g. `javaline_test.json`) that drives the
     // creature's in-battle flipbook. Optional and skipped when empty so creatures
-    // without an animation round-trip unchanged — and, critically, so editing ANY
-    // creature no longer wipes this field off the others (the DAL rewrites the
-    // whole file on every save; an untracked key would be silently dropped).
+    // without an animation round-trip unchanged.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub animation_group: String,
     pub description: String,
@@ -215,8 +235,7 @@ pub struct Creature {
     pub rarity: String,
     // The creature's home discipline (a Discipline name such as `ROGUE`), which the
     // game reads from creatures.json for talents (E9-2). Optional and skipped when
-    // empty for the same reason as `animation_group`: the DAL rewrites the whole
-    // file, so an unmodelled key would be dropped from every creature on save.
+    // empty for the same reason as `animation_group`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub home_discipline: String,
     // Stat values are `serde_json::Number`, not `i32`, so creature stats and
@@ -230,6 +249,8 @@ pub struct Creature {
     pub stat_gains_per_level: BTreeMap<String, serde_json::Number>,
     #[serde(default)]
     pub abilities_by_level: Vec<CreatureLevelUp>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// A gacha **season**: a named, customizable collection of creatures (seasons &
@@ -250,6 +271,8 @@ pub struct Season {
     pub abilities: Vec<SeasonAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub biograms: Vec<SeasonBiogram>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// One member of a `Season`: a reference to a creature by `id` plus the optional
@@ -269,6 +292,8 @@ pub struct SeasonCreature {
     pub base_stats_override: BTreeMap<String, i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub abilities_override: Vec<String>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// One ability granted by a `Season`, referenced by `id`, plus optional
@@ -283,6 +308,8 @@ pub struct SeasonAbility {
     pub description_override: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sprite_override: String,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// One biogram granted by a `Season`, referenced by `id`, plus optional
@@ -297,6 +324,8 @@ pub struct SeasonBiogram {
     pub description_override: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sprite_override: String,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// A gacha **pack**: a card pack whose `slots` each define a draw pool. The C++
@@ -315,6 +344,8 @@ pub struct Pack {
     pub cost: i32,
     #[serde(default)]
     pub slots: Vec<PackSlot>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 fn is_zero(n: &i32) -> bool {
@@ -331,6 +362,8 @@ pub struct PackSlot {
     /// and is omitted from JSON when 1 so single slots stay compact.
     #[serde(default = "default_slot_count", skip_serializing_if = "slot_count_is_one")]
     pub count: u32,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 fn default_slot_count() -> u32 {
@@ -350,6 +383,8 @@ pub struct DrawRules {
     pub seasons: BTreeMap<String, f64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rarity: BTreeMap<String, f64>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 /// One entry in the game's `assets.json` manifest. Maps a logical asset name
@@ -436,6 +471,8 @@ pub struct Dlc {
     #[serde(default)]
     pub dungeons: Vec<String>,
     pub script: Option<String>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 #[cfg(test)]
@@ -459,9 +496,8 @@ mod tests {
         })
     }
 
-    // Regression guard for the flipbook-animation bug: the DAL rewrites the whole
-    // creatures.json through this struct on every save, so if `animation_group`
-    // isn't a modeled field it gets silently dropped and creatures stop animating.
+    // Regression guard for the flipbook-animation bug: a save that loses
+    // `animationGroup` stops the creature animating.
     #[test]
     fn animation_group_survives_a_load_save_round_trip() {
         let creature: Creature = serde_json::from_value(javaline_json()).unwrap();

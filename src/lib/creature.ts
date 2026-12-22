@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { bumpEntityVersion } from "@/lib/entities/dataVersion";
-import { CREATURE_STATS } from "@/lib/stats";
+import { CREATURE_STATS, nonZeroStats } from "@/lib/stats";
 
 /** A level threshold at which a creature unlocks new abilities. */
 export type CreatureLevelUp = {
@@ -110,14 +110,11 @@ export function populationWithDraft(population: Creature[], draft: Creature | nu
  * the non-zero gains, so untouched stats don't churn the file.
  */
 export async function saveCreature(creature: Creature): Promise<void> {
-  const baseStats: Record<string, number> = {};
-  for (const key of CREATURE_STATS) baseStats[key] = creature.baseStats[key] ?? 0;
+  // Start from the creature's own maps so a stat missing from CREATURE_STATS is kept.
+  const baseStats = { ...creature.baseStats };
+  for (const key of CREATURE_STATS) baseStats[key] ??= 0;
 
-  const statGainsPerLevel: Record<string, number> = {};
-  for (const key of CREATURE_STATS) {
-    const gain = creature.statGainsPerLevel[key] ?? 0;
-    if (gain !== 0) statGainsPerLevel[key] = gain;
-  }
+  const statGainsPerLevel = Object.fromEntries(nonZeroStats(creature.statGainsPerLevel));
 
   await invoke("save_creature", {
     creature: { ...creature, baseStats, statGainsPerLevel },

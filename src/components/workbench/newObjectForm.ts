@@ -51,8 +51,8 @@ export type NewObjectFormState = {
   script: string;
   /**
    * Whether a script will be ATTACHED. Always true for script-intrinsic types
-   * (ability/biogram/effect); a user-toggled default-OFF flag for the optional
-   * types (item/charm/creature). When false, the script field is hidden and no
+   * (ability/biogram/effect/creature); a user-toggled default-OFF flag for the
+   * optional types (item/charm). When false, the script field is hidden and no
    * script is created.
    */
   attachScript: boolean;
@@ -107,9 +107,9 @@ export function hasScriptField(type: GameObjectType): boolean {
 }
 
 /**
- * Whether the type's script is USER-OPTIONAL (item/charm/creature) — the modal
- * shows an "attach a script" toggle for these. Script-intrinsic types
- * (ability/biogram/effect) return false: their script is mandatory.
+ * Whether the type's script is USER-OPTIONAL (item/charm) — the modal shows an
+ * "attach a script" toggle for these. Script-intrinsic types
+ * (ability/biogram/effect/creature) return false: their script is mandatory.
  */
 export function isScriptOptional(type: GameObjectType): boolean {
   return isOptionalScript(creationDescriptorFor(type).scriptPolicy);

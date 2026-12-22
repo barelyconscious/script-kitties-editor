@@ -55,10 +55,10 @@ describe("initialFormState", () => {
   });
 
   it("defaults attachScript OFF for optional types and ON for intrinsic ones", () => {
-    for (const t of ["Item", "Charm", "Creature"] as GameObjectType[]) {
+    for (const t of ["Item", "Charm"] as GameObjectType[]) {
       expect(initialFormState(t).attachScript, t).toBe(false);
     }
-    for (const t of ["Ability", "Biogram", "Effect"] as GameObjectType[]) {
+    for (const t of ["Ability", "Biogram", "Effect", "Creature"] as GameObjectType[]) {
       expect(initialFormState(t).attachScript, t).toBe(true);
     }
   });
@@ -81,11 +81,11 @@ describe("deriveScript / hasScriptField / isScriptOptional", () => {
     }
   });
 
-  it("marks item/charm/creature optional and the intrinsic types not", () => {
-    for (const t of ["Item", "Charm", "Creature"] as GameObjectType[]) {
+  it("marks item/charm optional and the intrinsic types not", () => {
+    for (const t of ["Item", "Charm"] as GameObjectType[]) {
       expect(isScriptOptional(t), t).toBe(true);
     }
-    for (const t of ["Ability", "Biogram", "Effect"] as GameObjectType[]) {
+    for (const t of ["Ability", "Biogram", "Effect", "Creature"] as GameObjectType[]) {
       expect(isScriptOptional(t), t).toBe(false);
     }
   });
@@ -94,6 +94,7 @@ describe("deriveScript / hasScriptField / isScriptOptional", () => {
 describe("showScriptName", () => {
   it("always shows the name field for intrinsic types", () => {
     expect(showScriptName(initialFormState("Ability"))).toBe(true);
+    expect(showScriptName(initialFormState("Creature"))).toBe(true);
   });
 
   it("hides the name field for an optional type until the toggle is on", () => {
@@ -247,6 +248,8 @@ describe("validateNewObject", () => {
     expect(validateNewObject(creature, objects).script).toBeUndefined();
     // ...but a non-.lua name is still rejected.
     expect(validateNewObject({ ...creature, script: "ai_default" }, []).script).toBeDefined();
+    // ...and so is a cleared one: the game refuses a creature with no AI script.
+    expect(validateNewObject({ ...creature, script: "" }, []).script).toBeDefined();
   });
 
   it("skips script validation for an optional type with the toggle OFF", () => {

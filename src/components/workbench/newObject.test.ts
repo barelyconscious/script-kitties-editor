@@ -198,7 +198,7 @@ describe("makeDefault shapes", () => {
     expect(r).toMatchObject({ script: "charm_luck.lua" });
   });
 
-  it("Creature: BARE-stem sprite and an empty (un-attached) controller", () => {
+  it("Creature: BARE-stem sprite and the shared default AI script", () => {
     const r = creationDescriptorFor("Creature").makeDefault({ id: "bitlynx", name: "Bitlynx" });
     expect(r).toEqual({
       id: "bitlynx",
@@ -208,8 +208,7 @@ describe("makeDefault shapes", () => {
       // No animation by default; set to an aseprite group file to animate.
       animationGroup: "",
       description: "",
-      // Optional script: empty when none is attached.
-      aiController: "",
+      aiController: "ai_default.lua",
       rarity: "",
       baseStats: {},
       baseAbilities: [],
@@ -246,11 +245,10 @@ describe("script policy", () => {
     }
   });
 
-  it("Creature has an OPTIONAL shared policy pointing at ai_default.lua", () => {
+  it("Creature has a MANDATORY shared policy pointing at ai_default.lua", () => {
     expect(creationDescriptorFor("Creature").scriptPolicy).toEqual({
       kind: "shared",
       defaultName: "ai_default.lua",
-      optional: true,
     });
   });
 
@@ -346,8 +344,8 @@ describe("createObject — create-fresh policy", () => {
   });
 });
 
-describe("createObject — shared policy (Creature, optional)", () => {
-  it("without attachScript: saves a SCRIPT-LESS record, never calling create_script", async () => {
+describe("createObject — shared policy (Creature)", () => {
+  it("points at the shared ai_default.lua, never calling create_script", async () => {
     const result = await createObject("Creature", { name: "Bitlynx", id: "bitlynx" });
 
     expect(invokeMock).not.toHaveBeenCalled();
@@ -355,17 +353,16 @@ describe("createObject — shared policy (Creature, optional)", () => {
     expect(saveCreatureMock.mock.calls[0][0]).toMatchObject({
       id: "bitlynx",
       sprite: "bitlynx",
-      // Optional script left OFF → empty controller, no shared default forced in.
-      aiController: "",
+      aiController: "ai_default.lua",
     });
     expect(result.ok).toBe(true);
   });
 
-  it("with attachScript: points at the shared ai_default.lua, still no create_script", async () => {
+  it("falls back to ai_default.lua when the script override is blank", async () => {
     const result = await createObject("Creature", {
       name: "Bitlynx",
       id: "bitlynx",
-      attachScript: true,
+      script: "   ",
     });
 
     expect(invokeMock).not.toHaveBeenCalled();
@@ -377,7 +374,6 @@ describe("createObject — shared policy (Creature, optional)", () => {
     const result = await createObject("Creature", {
       name: "Bitlynx",
       id: "bitlynx",
-      attachScript: true,
       script: "ai_stalker.lua",
     });
 

@@ -10,12 +10,15 @@ export function SpritePicker({
   onChange,
   disabled,
   container,
+  exclude,
 }: {
   value: string;
   onChange: (name: string) => void;
   disabled?: boolean;
   /** Portal target — pass the host dialog's content node so the grid scrolls. */
   container?: HTMLElement | null;
+  /** Leaves matching sprites out of the list. Pass a stable function. */
+  exclude?: (name: string) => boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [names, setNames] = useState<string[] | null>(null);
@@ -37,8 +40,8 @@ export function SpritePicker({
   const filtered = useMemo(() => {
     if (!names) return [];
     const q = query.trim().toLowerCase();
-    return q ? names.filter((n) => n.toLowerCase().includes(q)) : names;
-  }, [names, query]);
+    return names.filter((n) => n.toLowerCase().includes(q) && !exclude?.(n));
+  }, [names, query, exclude]);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

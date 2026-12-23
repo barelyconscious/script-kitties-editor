@@ -165,21 +165,20 @@ return Charm\r\n`;
  *    no new file is created.
  *  - "none": the type has no script at all.
  *
- * The `optional` flag (on the script-bearing kinds) marks a type whose script is
- * USER-OPTIONAL — items, charms, and creatures. The modal shows an "attach a
- * script" toggle for these (defaulting OFF), and {@link createObject} skips the
- * script entirely (no file, empty pointer) unless the caller opts in. The
- * script-FIRST types (abilities, biograms, effects) omit it: their script is
- * intrinsic and always created.
+ * The `optional` flag (on the "create" kind) marks a type whose script is
+ * USER-OPTIONAL — items and charms. The modal shows an "attach a script" toggle
+ * for these (defaulting OFF), and {@link createObject} skips the script entirely
+ * (no file, empty pointer) unless the caller opts in. Every other script-bearing
+ * type omits it: the record always names a script.
  */
 export type ScriptPolicy =
   | { kind: "create"; deriveName: (id: string) => string; template: string; optional?: boolean }
-  | { kind: "shared"; defaultName: string; optional?: boolean }
+  | { kind: "shared"; defaultName: string }
   | { kind: "none" };
 
 /** Whether a type's script is user-optional (an "attach a script" toggle). */
 export function isOptionalScript(policy: ScriptPolicy): boolean {
-  return policy.kind !== "none" && policy.optional === true;
+  return policy.kind === "create" && policy.optional === true;
 }
 
 /** The seed a caller supplies to mint a record: the resolved id + display name. */
@@ -200,9 +199,8 @@ export type CreationDescriptor<T extends { id: string }> = {
   save: (record: T) => Promise<void>;
 };
 
-// The shared script name for creatures. Verified against the live creatures.json
-// (11 of 12 creatures use "ai_default.lua"; the lone outlier is "ai_stalker.lua"),
-// so the WITH-extension form is the correct default.
+// The AI script a creature gets when it has none of its own. The game refuses to
+// load a creature whose `aiController` is empty or names a missing script.
 const CREATURE_DEFAULT_SCRIPT = "ai_default.lua";
 
 const ABILITY_DESCRIPTOR: CreationDescriptor<Ability> = {
@@ -305,9 +303,7 @@ const CHARM_DESCRIPTOR: CreationDescriptor<Charm> = {
 };
 
 const CREATURE_DESCRIPTOR: CreationDescriptor<Creature> = {
-  // Creatures are script-OPTIONAL: attaching a script points the new creature at
-  // the shared AI default (creatures share AI scripts); skipping leaves it blank.
-  scriptPolicy: { kind: "shared", defaultName: CREATURE_DEFAULT_SCRIPT, optional: true },
+  scriptPolicy: { kind: "shared", defaultName: CREATURE_DEFAULT_SCRIPT },
   makeDefault: ({ id, name, script }) => ({
     id,
     name,
@@ -315,8 +311,7 @@ const CREATURE_DESCRIPTOR: CreationDescriptor<Creature> = {
     sprite: id,
     animationGroup: "",
     description: "",
-    // Empty when no script was attached; createObject resolves the shared default when one is.
-    aiController: script ?? "",
+    aiController: script ?? CREATURE_DEFAULT_SCRIPT,
     rarity: "",
     baseStats: {},
     baseAbilities: [],
@@ -438,10 +433,10 @@ export type CreateResult =
  * BOTH `makeDefault` (so the record's `script` field reflects it) and the
  * `create_script` call (so the created file name agrees with the record).
  *
- * `seed.attachScript` gates the OPTIONAL-script types (items, charms, creatures):
- * it defaults to FALSE, so those are created SCRIPT-LESS (no file, empty pointer)
- * unless the caller opts in. Script-intrinsic types (abilities, biograms,
- * effects) ignore it — their script is always created.
+ * `seed.attachScript` gates the OPTIONAL-script types (items, charms): it
+ * defaults to FALSE, so those are created SCRIPT-LESS (no file, empty pointer)
+ * unless the caller opts in. Every other type ignores it: abilities, biograms and
+ * effects always get a fresh script, and creatures always point at a shared one.
  *
  * Ordering & partial failure (NOT a transaction — two files): for a "create"
  * policy with a script attached, write the fresh script FIRST, then the record;

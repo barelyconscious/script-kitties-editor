@@ -352,8 +352,9 @@ function ScriptlessPane({
     <div className="flex max-w-sm flex-col items-center gap-3">
       <p className="font-medium text-foreground text-sm">No script yet</p>
       <p className="text-muted-foreground text-xs">
-        Attach a Lua script to this {objectType.toLowerCase()}. It creates a starter script and
-        points this object at it.
+        {objectType === "Creature"
+          ? "The game won't load a creature without an AI script. This points it at the shared default."
+          : `Attach a Lua script to this ${objectType.toLowerCase()}. It creates a starter script and points this object at it.`}
       </p>
       {error && <p className="text-destructive text-xs">{error}</p>}
       <Button type="button" disabled={busy} onClick={() => void handleAdd()}>

@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { battleBakeHint } from "@/lib/creature";
 import { useEnumValues } from "@/lib/registry";
 import { type GameObject, type GameObjectType, GROUP_LABELS, GROUP_ORDER } from "./gameObjects";
 import { createObject } from "./newObject";
@@ -94,7 +95,7 @@ export function NewObjectModal({
     );
     return surfaceKinds.filter((k) => !used.has(k));
   }, [surfaceKinds, objects]);
-  // Optional-script types (item/charm/creature) get an "attach a script" toggle;
+  // Optional-script types (item/charm) get an "attach a script" toggle;
   // the script-NAME input shows for intrinsic types or once the toggle is on.
   const scriptOptional = isScriptOptional(form.type);
   const showScript = showScriptName(form);
@@ -258,6 +259,9 @@ export function NewObjectModal({
                 aria-invalid={!!errors.id}
               />
               {errors.id && <p className="text-destructive text-xs">{errors.id}</p>}
+              {form.type === "Creature" && (
+                <p className="text-muted-foreground text-xs">{battleBakeHint(form.id.trim())}</p>
+              )}
             </div>
           )}
 
@@ -268,9 +272,7 @@ export function NewObjectModal({
                   Attach a script
                 </Label>
                 <p className="text-muted-foreground text-xs">
-                  {form.type === "Creature"
-                    ? "Point this creature at an AI script."
-                    : `Create a Lua script for this ${form.type.toLowerCase()}.`}
+                  Create a Lua script for this {form.type.toLowerCase()}.
                 </p>
               </div>
               <Switch

@@ -1,8 +1,10 @@
-use std::{fs, path::Path, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, fs, path::Path, path::PathBuf, sync::Arc};
+
+use serde_json::Value;
 
 use crate::{
-    dal::{atomic_write, Dal},
-    model::{Palette, PaletteColor},
+    dal::{atomic_write, records::line_ending, Dal},
+    model::{ExtraFields, Palette, PaletteColor},
 };
 
 /// Read and parse the palette at `path`, translating the engine's on-disk array of
@@ -13,15 +15,20 @@ use crate::{
 /// failure is an error. A duplicate name keeps the LAST entry (map semantics),
 /// matching how the runtime's last-write-wins lookup would resolve it.
 fn read_palette_from_disk(path: &Path) -> Result<Palette, String> {
+    parse_colors(path, &read_palette_text(path)?).map(colors_to_palette)
+}
+
+fn read_palette_text(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
-        Ok(contents) => {
-            let colors: Vec<PaletteColor> = serde_json::from_str(&contents)
-                .map_err(|e| format!("failed to parse {}: {}", path.display(), e))?;
-            Ok(colors_to_palette(colors))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Palette::new()),
+        Ok(contents) => Ok(contents),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("[]".to_string()),
         Err(e) => Err(format!("failed to read {}: {}", path.display(), e)),
     }
+}
+
+fn parse_colors(path: &Path, contents: &str) -> Result<Vec<PaletteColor>, String> {
+    serde_json::from_str(contents)
+        .map_err(|e| format!("failed to parse {}: {}", path.display(), e))
 }
 
 /// Fold the on-disk color list into the editor's ordered `name -> code` map. Order is
@@ -55,18 +62,31 @@ fn palette_to_colors(palette: &Palette) -> Vec<PaletteColor> {
                 g: ch.next().flatten().unwrap_or(0),
                 b: ch.next().flatten().unwrap_or(0),
                 a: ch.next().flatten().unwrap_or(255),
+                extra: ExtraFields::new(),
             }
         })
         .collect()
+}
+
+/// Copy the fields the editor's map can't hold from the colors on disk, matched by
+/// name. A renamed color is a new name, so it starts without them.
+fn restore_extra_fields(colors: &mut [PaletteColor], on_disk: Vec<PaletteColor>) {
+    let mut extras: HashMap<String, ExtraFields> =
+        on_disk.into_iter().map(|c| (c.name, c.extra)).collect();
+    for color in colors {
+        if let Some(extra) = extras.remove(&color.name) {
+            color.extra = extra;
+        }
+    }
 }
 
 /// Serialize the color list in the engine's `palette.json` house style: one compact
 /// object per line, 2-space indented, with a trailing newline — matching the format
 /// the palette was authored in so editor saves produce a minimal diff rather than
 /// reflowing the whole file. An empty palette serializes to `[]`.
-fn serialize_palette(colors: &[PaletteColor]) -> Result<Vec<u8>, String> {
+fn serialize_palette(colors: &[PaletteColor]) -> Result<String, String> {
     if colors.is_empty() {
-        return Ok(b"[]\n".to_vec());
+        return Ok("[]\n".to_string());
     }
     let mut out = String::from("[\n");
     for (i, c) in colors.iter().enumerate() {
@@ -74,13 +94,17 @@ fn serialize_palette(colors: &[PaletteColor]) -> Result<Vec<u8>, String> {
         let name = serde_json::to_string(&c.name)
             .map_err(|e| format!("failed to serialize palette name: {}", e))?;
         out.push_str(&format!(
-            "  {{ \"name\": {}, \"r\": {}, \"g\": {}, \"b\": {}, \"a\": {} }}",
+            "  {{ \"name\": {}, \"r\": {}, \"g\": {}, \"b\": {}, \"a\": {}",
             name, c.r, c.g, c.b, c.a
         ));
+        for (key, value) in &c.extra {
+            out.push_str(&format!(", {}: {}", Value::from(key.as_str()), value));
+        }
+        out.push_str(" }");
         out.push_str(if i + 1 < colors.len() { ",\n" } else { "\n" });
     }
     out.push_str("]\n");
-    Ok(out.into_bytes())
+    Ok(out)
 }
 
 impl Dal {
@@ -101,11 +125,14 @@ impl Dal {
     pub fn save_palette(&self, palette: Palette) -> Result<(), String> {
         let path = self.palette_path();
 
-        // Translate to the on-disk color list (map order preserved) and write in the
-        // engine's house style. atomic_write creates the file on first save, so a
-        // fresh project's first palette write lands cleanly without a pre-existing file.
-        let buf = serialize_palette(&palette_to_colors(&palette))?;
-        atomic_write(&path, &buf)?;
+        let on_disk = read_palette_text(&path)?;
+        let mut colors = palette_to_colors(&palette);
+        restore_extra_fields(&mut colors, parse_colors(&path, &on_disk)?);
+
+        // atomic_write creates the file on first save, so a fresh project's first
+        // palette write lands cleanly without a pre-existing file.
+        let text = serialize_palette(&colors)?.replace('\n', line_ending(&on_disk));
+        atomic_write(&path, text.as_bytes())?;
 
         self.palette.insert((), Arc::new(palette));
         Ok(())
@@ -164,7 +191,7 @@ mod tests {
         let path = dir.join("palette.json");
 
         let buf = serialize_palette(&palette_to_colors(&palette)).unwrap();
-        atomic_write(&path, &buf).unwrap();
+        atomic_write(&path, buf.as_bytes()).unwrap();
 
         // The on-disk bytes are the engine's compact array format.
         let written = fs::read_to_string(&path).unwrap();
@@ -189,7 +216,7 @@ mod tests {
     #[test]
     fn empty_palette_serializes_to_empty_array() {
         let buf = serialize_palette(&palette_to_colors(&Palette::new())).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "[]\n");
+        assert_eq!(buf, "[]\n");
     }
 
     #[test]

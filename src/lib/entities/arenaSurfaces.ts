@@ -20,6 +20,8 @@ export type ArenaSurface = {
   description: string;
   /** Combat tags; movement that avoids danger skips `HARMFUL` surfaces. */
   tags: string[];
+  /** The record's own `id` field, if it has one, set aside because `id` holds the kind. */
+  wireId?: unknown;
 };
 
 /** The raw wire shape exchanged with the backend (`kind`-keyed). */
@@ -31,24 +33,22 @@ type ArenaSurfaceWire = {
   script: string;
   /** Missing means no tags (a neutral surface), as in the engine. */
   tags?: string[];
+  id?: unknown;
 };
 
-const toEntity = (w: ArenaSurfaceWire): ArenaSurface => ({
-  id: w.kind,
-  name: w.name,
-  sprite: w.sprite,
-  script: w.script,
-  description: w.description,
-  tags: w.tags ?? [],
+// Both directions spread the rest of the record, so fields the editor doesn't
+// model reach the save.
+const toEntity = ({ kind, id: wireId, ...rest }: ArenaSurfaceWire): ArenaSurface => ({
+  ...rest,
+  id: kind,
+  tags: rest.tags ?? [],
+  ...(wireId !== undefined ? { wireId } : {}),
 });
 
-const toWire = (s: ArenaSurface): ArenaSurfaceWire => ({
-  kind: s.id,
-  name: s.name,
-  description: s.description,
-  sprite: s.sprite,
-  script: s.script,
-  tags: s.tags,
+const toWire = ({ id: kind, wireId, ...rest }: ArenaSurface): ArenaSurfaceWire => ({
+  ...rest,
+  kind,
+  ...(wireId !== undefined ? { id: wireId } : {}),
 });
 
 // SINGLE SOURCE OF TRUTH for the arena-surface edit schema. Consumed by both the

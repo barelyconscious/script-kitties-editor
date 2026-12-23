@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf, sync::Arc};
 
 use crate::{
-    dal::{atomic_write, serialize_pretty, Dal},
+    dal::{records::save_record, Dal},
     model::Charm,
 };
 
@@ -29,19 +29,7 @@ impl Dal {
 
         let contents = fs::read_to_string(&path)
             .map_err(|e| format!("failed to read {}: {}", path.display(), e))?;
-        let mut list: Vec<Charm> = serde_json::from_str(&contents)
-            .map_err(|e| format!("failed to parse {}: {}", path.display(), e))?;
-
-        if let Some(existing) = list.iter_mut().find(|c| c.id == charm.id) {
-            *existing = charm;
-        } else {
-            list.push(charm);
-        }
-        list.sort_by(|a, b| a.id.cmp(&b.id));
-
-        let buf = serialize_pretty(&list)?;
-        atomic_write(&path, &buf)?;
-
+        let list = save_record(&path, &contents, charm, |r| &r.id)?;
         self.charms.insert((), Arc::new(list));
         Ok(())
     }

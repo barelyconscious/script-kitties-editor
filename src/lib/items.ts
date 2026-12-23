@@ -34,7 +34,12 @@ export type ItemRow = Item &
     /** Drop-entry fields the editor doesn't model, kept apart from the item's so
      *  the save returns each to the file it came from. */
     dropExtras?: Record<string, unknown>;
+    /** The item's own fields that share a name with a drop field (say, a `value` in
+     *  items.json), set aside because the row shows the drop's. */
+    shadowedItemFields?: Record<string, unknown>;
   };
+
+const DROP_FIELDS = ["rarity", "value", "minLevel", "maxLevel", "biomes", "dropChance"];
 
 // Defaults for an item that has no itemDropTable entry yet (e.g. kittycards).
 // Editing + saving such a row creates its drop entry. Exported so the Workbench
@@ -66,7 +71,20 @@ export async function loadItemRows(): Promise<ItemRow[]> {
       dropChance,
       ...dropExtras
     } = drop as ItemDrop;
-    return { ...item, rarity, value, minLevel, maxLevel, biomes, dropChance, dropExtras };
+    const shadowedItemFields = Object.fromEntries(
+      Object.entries(item).filter(([key]) => DROP_FIELDS.includes(key)),
+    );
+    return {
+      ...item,
+      rarity,
+      value,
+      minLevel,
+      maxLevel,
+      biomes,
+      dropChance,
+      dropExtras,
+      shadowedItemFields,
+    };
   });
 }
 
@@ -74,7 +92,18 @@ export async function loadItemRows(): Promise<ItemRow[]> {
 export async function saveItemRow(row: ItemRow): Promise<void> {
   // Everything that isn't the drop entry's belongs to the item, including fields the
   // editor doesn't model.
-  const { rarity, value, minLevel, maxLevel, biomes, dropChance, dropExtras, ...item } = row;
+  const {
+    rarity,
+    value,
+    minLevel,
+    maxLevel,
+    biomes,
+    dropChance,
+    dropExtras,
+    shadowedItemFields,
+    ...rest
+  } = row;
+  const item: Item = { ...rest, ...shadowedItemFields };
   if (!item.shape) delete item.shape;
   const itemDrop: ItemDrop = {
     ...dropExtras,

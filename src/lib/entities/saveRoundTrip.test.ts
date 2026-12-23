@@ -119,7 +119,7 @@ const castAnimation = { zeta: 1.5, alpha: [null, { deep: true }] };
 
 const SAMPLES: Record<string, Json> = {
   get_abilities: { ...base, tags: [], castAnimation },
-  get_arena_surfaces: { ...base, id: undefined, kind: "FROZEN", tags: [], castAnimation },
+  get_arena_surfaces: { ...base, id: "own", kind: "FROZEN", tags: [], castAnimation },
   get_biograms: { ...base, tags: [], castAnimation },
   get_charms: { ...base, stats: { luck: 1, newStat: 2 }, castAnimation },
   get_creatures: {
@@ -130,7 +130,15 @@ const SAMPLES: Record<string, Json> = {
     castAnimation,
   },
   get_effects: { ...base, tags: [], castAnimation },
-  get_items: { ...base, itemTags: [], sounds: { cast: "x" }, castAnimation },
+  get_items: {
+    ...base,
+    itemTags: [],
+    sounds: { cast: "x" },
+    // Named like fields of the drop entry the row is joined with.
+    value: 99,
+    rarity: { own: true },
+    castAnimation,
+  },
   get_item_drops: { id: "a", rarity: "COMMON", value: 1, biomes: [], sounds: "drop" },
   get_packs: {
     ...base,
@@ -170,6 +178,45 @@ describe("fields the editor doesn't model", () => {
       domain.sources.map(({ get }) => [get, [JSON.parse(JSON.stringify(SAMPLES[get]))]]),
     );
     expect(await savedRecords(domain, records)).toEqual(records);
+  });
+});
+
+describe("clearing a field", () => {
+  const sent = (command: string) =>
+    JSON.parse(
+      JSON.stringify(invokeMock.mock.calls.find(([name]) => name === command)?.[1] ?? null),
+    );
+
+  it("removes a season member's emptied overrides", async () => {
+    const overrides = { nameOverride: "", descriptionOverride: " ", spriteOverride: "" };
+    await saveSeason({
+      id: "s",
+      name: "S",
+      description: "",
+      creatures: [{ id: "c", ...overrides, baseStatsOverride: { luck: 0 }, abilitiesOverride: [] }],
+      abilities: [{ id: "a", ...overrides }],
+      biograms: [{ id: "b", ...overrides }],
+    });
+    const { season } = sent("save_season");
+    expect(season.creatures).toEqual([{ id: "c" }]);
+    expect(season.abilities).toEqual([{ id: "a" }]);
+    expect(season.biograms).toEqual([{ id: "b" }]);
+  });
+
+  it("removes an item's emptied shape", async () => {
+    invokeMock.mockImplementation(async (command: string) =>
+      command === "get_items" ? [{ ...base, itemTags: [], shape: "SINGLE" }] : [],
+    );
+    const [row] = await loadItemRows();
+    await saveItemRow({ ...row, shape: "" });
+    expect(sent("save_item").item).toEqual({ ...base, itemTags: [] });
+  });
+
+  it("removes a creature's zero stat gains", async () => {
+    invokeMock.mockResolvedValue([structuredClone(SAMPLES.get_creatures)]);
+    const [creature] = await loadCreatures();
+    await saveCreature({ ...creature, statGainsPerLevel: { health: 0, attack: 2 } });
+    expect(sent("save_creature").creature.statGainsPerLevel).toEqual({ attack: 2 });
   });
 });
 

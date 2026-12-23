@@ -82,7 +82,8 @@ fn merge_record_text(old_text: &str, new: Value, eol: &str) -> Result<String, St
 
 /// `new` with its keys in `old`'s order and with `old`'s spelling of equal numbers.
 /// A number that has been through the frontend comes back as `1` where the file has
-/// `1.0`. A key that `old` lacks goes after the key it follows in `new`.
+/// `1.0`, and rounded to the nearest f64 where the file has an integer past 2^53, so
+/// numbers are compared as f64. A key that `old` lacks goes after the key it follows in `new`.
 fn keep_old_layout(old: &Value, new: Value) -> Value {
     match (old, new) {
         (Value::Object(old), Value::Object(new)) => {
@@ -120,9 +121,7 @@ fn keep_old_layout(old: &Value, new: Value) -> Value {
                 .collect(),
         ),
         (Value::Number(old), Value::Number(new)) if old.as_f64() == new.as_f64() => {
-            // Integers past 2^53 can share an f64, so two integers must match exactly.
-            let both_integers = !old.is_f64() && !new.is_f64();
-            Value::Number(if both_integers { new } else { old.clone() })
+            Value::Number(old.clone())
         }
         (_, new) => new,
     }
@@ -168,6 +167,15 @@ mod tests {
     fn an_edit_changes_only_the_edited_field() {
         let record = json!({ "id": "b", "cost": 2.5, "sounds": { "cast": "x" } });
         assert_eq!(upsert(FILE, record), FILE.replace("1.0", "2.5"));
+    }
+
+    #[test]
+    fn a_large_integer_survives_javascript_rounding() {
+        let file = "[\n    {\n        \"id\": \"a\",\n        \"seed\": 9007199254740993\n    }\n]\n";
+        let rounded = json!({ "id": "a", "seed": 9007199254740992u64 });
+        assert_eq!(upsert(file, rounded), file);
+        let edited = json!({ "id": "a", "seed": 9007199254740996u64 });
+        assert_eq!(upsert(file, edited), file.replace("0993", "0996"));
     }
 
     #[test]

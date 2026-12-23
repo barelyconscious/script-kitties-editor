@@ -46,7 +46,7 @@ impl Drop for TempInstall {
 struct Domain {
     file: &'static str,
     load: fn(&Dal) -> Value,
-    save: fn(&Dal, Value),
+    save: fn(&Dal, Value) -> Result<(), String>,
 }
 
 macro_rules! domain {
@@ -54,7 +54,7 @@ macro_rules! domain {
         Domain {
             file: $file,
             load: |dal| serde_json::to_value(&*dal.$get().unwrap()).unwrap(),
-            save: |dal, record| dal.$save(serde_json::from_value(record).unwrap()).unwrap(),
+            save: |dal, record| dal.$save(serde_json::from_value(record).unwrap()),
         }
     };
 }
@@ -92,7 +92,7 @@ fn through_javascript(value: Value) -> Value {
 fn save_every_record(dal: &Dal, domain: &Domain) {
     let records = (domain.load)(dal);
     for record in records.as_array().unwrap() {
-        (domain.save)(dal, through_javascript(record.clone()));
+        (domain.save)(dal, through_javascript(record.clone())).unwrap();
     }
 }
 
@@ -152,7 +152,7 @@ fn unknown_fields_survive_a_save_in_every_domain() {
         // An edit rewrites the record, so this doesn't pass by copying its old text.
         let mut edited = through_javascript((domain.load)(&dal)[0].clone());
         edited["name"] = json!("Edited");
-        (domain.save)(&dal, edited);
+        (domain.save)(&dal, edited).unwrap();
 
         let text = fs::read_to_string(install.data_file(domain.file)).unwrap();
         let mut saved: Value = serde_json::from_str(&text).unwrap();
@@ -161,6 +161,43 @@ fn unknown_fields_survive_a_save_in_every_domain() {
         // Compared as text so key order and `1.0` count too.
         assert_eq!(saved[0].to_string(), expected.to_string(), "{}", domain.file);
     }
+}
+
+/// Truncated JSON, and valid JSON whose record lacks the fields every struct requires.
+const MALFORMED: [&str; 2] = ["[\n    { \"id\": \"keep\"", "[{ \"mystery\": 1 }]\n"];
+
+#[test]
+fn a_malformed_file_is_refused_and_left_alone_in_every_domain() {
+    let install = TempInstall::new("malformed");
+    let dal = install.dal();
+    for malformed in MALFORMED {
+        for domain in &DOMAINS {
+            let path = install.data_file(domain.file);
+            fs::write(&path, malformed).unwrap();
+            let result = (domain.save)(&dal, record_with_unknown_fields(domain.file));
+            assert!(result.is_err(), "{} accepted {malformed}", domain.file);
+            assert_eq!(fs::read_to_string(&path).unwrap(), malformed, "{}", domain.file);
+        }
+
+        let path = install.data_file("palette.json");
+        fs::write(&path, malformed).unwrap();
+        let palette = [("Red".to_string(), "1,2,3,255".to_string())].into();
+        assert!(dal.save_palette(palette).is_err(), "palette accepted {malformed}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), malformed);
+    }
+}
+
+#[test]
+fn a_write_that_fails_partway_leaves_the_file_alone() {
+    let install = TempInstall::new("atomic");
+    let path = install.data_file("items.json");
+    fs::write(&path, "[]").unwrap();
+    // A directory in the staging file's place makes the staging write fail.
+    fs::create_dir(install.data_file("items.json.tmp")).unwrap();
+
+    let item = serde_json::from_value(record_with_unknown_fields("items.json")).unwrap();
+    assert!(install.dal().save_item(item).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "[]");
 }
 
 #[test]

@@ -20,6 +20,8 @@ export type ArenaSurface = {
   description: string;
   /** Combat tags; movement that avoids danger skips `HARMFUL` surfaces. */
   tags: string[];
+  /** The record's own `id` field, if it has one, set aside because `id` holds the kind. */
+  wireId?: unknown;
 };
 
 /** The raw wire shape exchanged with the backend (`kind`-keyed). */
@@ -31,17 +33,23 @@ type ArenaSurfaceWire = {
   script: string;
   /** Missing means no tags (a neutral surface), as in the engine. */
   tags?: string[];
+  id?: unknown;
 };
 
 // Both directions spread the rest of the record, so fields the editor doesn't
 // model reach the save.
-const toEntity = ({ kind, ...rest }: ArenaSurfaceWire): ArenaSurface => ({
+const toEntity = ({ kind, id: wireId, ...rest }: ArenaSurfaceWire): ArenaSurface => ({
   ...rest,
   id: kind,
   tags: rest.tags ?? [],
+  ...(wireId !== undefined ? { wireId } : {}),
 });
 
-const toWire = ({ id, ...rest }: ArenaSurface): ArenaSurfaceWire => ({ ...rest, kind: id });
+const toWire = ({ id: kind, wireId, ...rest }: ArenaSurface): ArenaSurfaceWire => ({
+  ...rest,
+  kind,
+  ...(wireId !== undefined ? { id: wireId } : {}),
+});
 
 // SINGLE SOURCE OF TRUTH for the arena-surface edit schema. Consumed by both the
 // Data Tables page (ArenaSurfacesDataTable) and the Workbench DATA pane. `id` is

@@ -310,7 +310,8 @@ const NAV_WRAP_OPTIONS = ["horizontal", "vertical", "both"] as const;
 /**
  * The navigation overrides and focus settings both plain elements and `<Component>`
  * tags take (`ReadNavAttributes`, and the `<Component>` branch of
- * `GUILoader::AddChildElement`). All literal except `enabled`, which binds:
+ * `GUILoader::AddChildElement`). All literal except `defaultFocus`, `enabled`
+ * and `confirmLabel`, which bind:
  *
  *  - `focusable` — overrides the implicit rule (focusable when it has onMouseClicked,
  *    a tooltip or onFocus). Read with as_bool, pre-binding. On a `<Component>` it goes
@@ -326,6 +327,8 @@ const NAV_WRAP_OPTIONS = ["horizontal", "vertical", "both"] as const;
  *  - `tabStrip` — this container's children are the screen's tabs (LB/RB, Q/E).
  *  - `returnFocusTo` — the id focus goes to when a modal this element opened closes
  *    and its list cell no longer shows the same item (a deleted row).
+ *  - `confirmLabel` — bindable; what the prompt bar's Select prompt says while this
+ *    element (or a descendant) has focus. An empty value hides that prompt.
  */
 const NAV_FIELDS: readonly PropertyField[] = [
   { name: "focusable", label: "focusable", kind: "boolean", group: FOCUS_GROUP, literalOnly: true },
@@ -351,6 +354,7 @@ const NAV_FIELDS: readonly PropertyField[] = [
     group: FOCUS_GROUP,
     literalOnly: true,
   },
+  { name: "confirmLabel", label: "confirmLabel", kind: "text", group: FOCUS_GROUP },
 ];
 
 /**
@@ -358,14 +362,11 @@ const NAV_FIELDS: readonly PropertyField[] = [
  * tag doesn't read these:
  *
  *  - `selected` — bindable; marks the current tab of a `tabStrip`.
- *  - `confirmLabel` — bindable; what the prompt bar's Select prompt says while this
- *    element (or a descendant) has focus. An empty value hides that prompt.
  *  - `hideWithMouse` — hidden while the mouse is the device in use (the prompt bar).
  */
 const ELEMENT_FOCUS_FIELDS: readonly PropertyField[] = [
   ...NAV_FIELDS,
   { name: "selected", label: "selected", kind: "boolean", group: FOCUS_GROUP },
-  { name: "confirmLabel", label: "confirmLabel", kind: "text", group: FOCUS_GROUP },
   {
     name: "hideWithMouse",
     label: "hideWithMouse",
@@ -449,6 +450,20 @@ const PLACEMENT_FIELDS: readonly PropertyField[] = [
 /** The text alignments (`CheckElementAttributes`). */
 const TEXT_ALIGN_OPTIONS = ["LEFT", "CENTER", "RIGHT"] as const;
 
+/**
+ * `enter="pop"`: the element grows from 95% to full size as its screen opens. Taken by
+ * every element with a box of its own, so not by `<Component>`, `<GridLayout>`,
+ * `<Prompt>` or the root `<View>` (`CheckElementAttributes`). The preview is static and
+ * doesn't play it.
+ */
+const ENTER_FIELD: PropertyField = {
+  name: "enter",
+  label: "Enter",
+  kind: "enum",
+  literalOnly: true,
+  options: ["pop"],
+};
+
 /** The shared look fields of the Panel-built elements. */
 const BOX_LOOK_FIELDS: readonly PropertyField[] = [
   { name: "backgroundColor", label: "Background Color", kind: "color" },
@@ -456,6 +471,7 @@ const BOX_LOOK_FIELDS: readonly PropertyField[] = [
   { name: "borderSize", label: "Border Size", kind: "int" },
   { name: "visible", label: "Visible", kind: "boolean" },
   { name: "layer", label: "Layer", kind: "int", literalOnly: true },
+  ENTER_FIELD,
 ];
 
 /**
@@ -700,6 +716,7 @@ function fieldsForTagInner(tag: GuiTag): PropertyField[] {
         },
         { name: "visible", label: "Visible", kind: "boolean" },
         { name: "layer", label: "Layer", kind: "int", literalOnly: true },
+        ENTER_FIELD,
         ...PLACEMENT_FIELDS,
         ...INTERACTION_FIELDS,
         ...TEXT_FOCUS_FIELDS,

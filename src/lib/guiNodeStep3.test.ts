@@ -5,7 +5,7 @@ import promptBar from "./__fixtures__/xgui-step3/component_prompt_bar.xml?raw";
 import confirmDeleteSave from "./__fixtures__/xgui-step3/confirm_delete_save_modal.xml?raw";
 import abilityRow from "./__fixtures__/xgui-step3/gui_ability_row.xml?raw";
 import closeButton from "./__fixtures__/xgui-step3/gui_close_button.xml?raw";
-import disconnectPause from "./__fixtures__/xgui-step3/gui_disconnect_pause.xml?raw";
+import gamepadDisconnectPause from "./__fixtures__/xgui-step3/gui_gamepad_disconnect_pause.xml?raw";
 import kittypacks from "./__fixtures__/xgui-step3/gui_kittypacks.xml?raw";
 import saveSlotItem from "./__fixtures__/xgui-step3/gui_save_slot_item.xml?raw";
 import screenTabButton from "./__fixtures__/xgui-step3/gui_screen_tab_button.xml?raw";
@@ -24,7 +24,7 @@ const FIXTURES: Record<string, string> = {
   "gui_close_button.xml": closeButton,
   "gui_kittypacks.xml": kittypacks,
   "confirm_delete_save_modal.xml": confirmDeleteSave,
-  "gui_disconnect_pause.xml": disconnectPause,
+  "gui_gamepad_disconnect_pause.xml": gamepadDisconnectPause,
   "gui_save_slot_item.xml": saveSlotItem,
   "gui_ability_row.xml": abilityRow,
   "component_item_slot.xml": itemSlot,

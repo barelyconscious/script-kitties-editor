@@ -395,7 +395,8 @@ describe("GAME_API after XGUI v2 step 4a (bindings)", () => {
     expect(member("Inventory", "kittypacks")?.detail).toBe("Kittypack[]");
     expect(member("Inventory", "drawCollection")?.detail).toBe("KittypackDrawItem[]");
     expect(member("GameManager", "currentPull")?.detail).toBe("KittypackPull");
-    expect(member("KittypackPull", "allDrawn")).toBeDefined();
+    expect(member("KittypackPull", "isAllDrawn")?.type).toBe("property");
+    expect(member("KittypackPull", "allDrawn")).toBeUndefined();
     expect(member("SaveData", "path")).toBeDefined();
     expect(member("SaveController", "listSaves")?.documentation).toContain("read-only list view");
   });

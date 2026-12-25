@@ -2005,7 +2005,7 @@ const gameTypes = (): ApiItem[] => [
         detail: "KittypackDrawItem[]",
       },
       {
-        name: "allDrawn",
+        name: "isAllDrawn",
         type: "property",
         documentation: "Whether every card has been drawn (read-only).",
         detail: "bool",
@@ -3532,7 +3532,7 @@ end`,
         ),
         attr(
           "confirmLabel",
-          ELEMENT_TAGS,
+          NAV_TAGS,
           "Bindable text: what the prompt bar's Select prompt says while this element or a descendant has focus. The nearest element with the attribute decides; an empty value hides the Select prompt (confirm does nothing there).",
         ),
         attr(

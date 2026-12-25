@@ -439,6 +439,11 @@ function checkOverflow(node: GuiNode, issues: Issues): void {
 
 const BOOLEAN = ["true", "false"] as const;
 
+/** `enter` on a tag with no element of its own to animate (`CheckNoLooksSoundOrEnter`). */
+function checkNoEnter(node: GuiNode, problem: string, issues: Issues): void {
+  if (node.attrs.enter !== undefined) issues.add(node, "enter", problem);
+}
+
 /** Booleans, enums, numbers and colours (`CheckElementAttributes`). */
 function checkElementAttributes(
   node: GuiNode,
@@ -454,7 +459,18 @@ function checkElementAttributes(
     checkEnum(node, "wrap", ["true", "false", "horizontal", "vertical", "both"], issues);
   }
   checkOverflow(node, issues);
-  for (const attr of ["visible", "enabled", "defaultFocus"]) checkBinding(node, attr, issues);
+  if (isComponent) {
+    checkNoEnter(
+      node,
+      "isn't read on a <Component> (expected it on an element inside the component's own file)",
+      issues,
+    );
+  } else if (node.attrs.enter !== undefined && node.attrs.enter !== "pop") {
+    issues.add(node, "enter", "isn't allowed (expected pop)");
+  }
+  for (const attr of ["visible", "enabled", "defaultFocus", "confirmLabel"]) {
+    checkBinding(node, attr, issues);
+  }
   if (isComponent) {
     checkDataReference(node, "data", issues);
     return;
@@ -469,7 +485,6 @@ function checkElementAttributes(
     "borderSize",
     "fontSize",
     "textAlign",
-    "confirmLabel",
   ]) {
     checkBinding(node, attr, issues);
   }
@@ -1067,6 +1082,7 @@ function checkLayoutNode(
             );
           }
         }
+        checkNoEnter(prompt, "isn't read on a <Prompt>, which the bar draws itself", issues);
         checkBindingName(prompt, "action", issues);
       }
     }
@@ -1080,6 +1096,11 @@ function checkLayoutNode(
         );
       }
     }
+    checkNoEnter(
+      node,
+      "isn't allowed on a <GridLayout>, which adds its cells to its parent and has no element of its own (expected it on the cell template, or on a <Panel> around the GridLayout)",
+      issues,
+    );
     checkStaticDim(node, "cellSize", issues, false);
     checkGutter(node, issues);
     if ("dataCollection" in node.attrs) checkDataReference(node, "dataCollection", issues);
@@ -1180,6 +1201,11 @@ export function validateGui(root: GuiNode, opts: ValidateOptions): ValidationIss
       );
     }
   }
+  checkNoEnter(
+    root,
+    "isn't read on a file's root <View> (expected it on an element inside the View)",
+    issues,
+  );
   for (const child of root.children) checkLayoutNode(child, issues, opts, false, null);
   checkListIds(root, new Set(), issues);
   return issues.list;

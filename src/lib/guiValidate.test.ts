@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { anchorPoint, containsBinding, isWholeBinding, parseDim, parseInts } from "./guiDim";
-import { type GuiNode, parseGui } from "./guiNode";
+import { type GuiNode, parseGui, serializeGui } from "./guiNode";
 import { type AssetLookup, validateGui } from "./guiValidate";
 
 const palette = new Set(["TextDefault", "Black"]);
@@ -329,6 +329,59 @@ describe("validateGui: step 4a List, Empty, if and reserve", () => {
     expect(issues(`<Text text="{$.n|bogus}"/>`)[0]).toContain("has an unknown formatter 'bogus'");
     expect(issues(`<Component src="{$.f}"/>`)).toContain(
       `<Component> src="{$.f}": can't be bound (expected the component's XML file by name)`,
+    );
+  });
+});
+
+describe("validateGui: enter and a <Component>'s confirmLabel", () => {
+  it("accepts enter=pop on every element with a box of its own", () => {
+    for (const tag of ["Panel", "Text", "Glyph", "PromptBar", "Stack"]) {
+      expect(problems(`<${tag} size="0,0,10,10" enter="pop"/>`), tag).toEqual([]);
+    }
+    expect(
+      problems(
+        `<List id="a" count="1" size="0,0,10,10" enter="pop"><Panel size="0,0,10,10" enter="pop"/><Empty size="0,0,10,10" enter="pop"/></List>`,
+      ),
+    ).toEqual([]);
+    expect(problems(`<GridLayout><Panel enter="pop"/></GridLayout>`)).toEqual([]);
+  });
+
+  it("refuses any other value, a binding and an empty one included", () => {
+    for (const value of ["fade", "Pop", "{$.enter}", ""]) {
+      expect(problems(`<Panel enter="${value}"/>`)).toEqual([
+        `<Panel> enter="${value}": isn't allowed (expected pop)`,
+      ]);
+    }
+  });
+
+  it("refuses enter where there's no element to animate, with the game's messages", () => {
+    expect(problems(`<Component src="c.xml" enter="pop"/>`)).toEqual([
+      `<Component> enter="pop": isn't read on a <Component> (expected it on an element inside the component's own file)`,
+    ]);
+    expect(problems(`<GridLayout enter="pop"><Panel/></GridLayout>`)).toEqual([
+      `<GridLayout> enter="pop": isn't allowed on a <GridLayout>, which adds its cells to its parent and has no element of its own (expected it on the cell template, or on a <Panel> around the GridLayout)`,
+    ]);
+    expect(
+      problems(`<PromptBar><Prompt action="UI_BACK" label="Back" enter="pop"/></PromptBar>`),
+    ).toEqual([`<Prompt> enter="pop": isn't read on a <Prompt>, which the bar draws itself`]);
+    expect(
+      validateGui(parseGui(`<View enter="pop"/>`), { paletteNames: palette }).map((i) => i.message),
+    ).toEqual([
+      `<View> enter="pop": isn't read on a file's root <View> (expected it on an element inside the View)`,
+    ]);
+  });
+
+  it("keeps enter through load and save", () => {
+    const xml = `<View>\n  <Stack id="box" size="0,0,600,auto" enter="pop">\n    <Text id="t" size="0,0,10,10"/>\n  </Stack>\n</View>\n`;
+    expect(serializeGui(parseGui(xml))).toBe(xml);
+  });
+
+  it("takes a static, empty or bound confirmLabel on a <Component>, and checks its binding", () => {
+    for (const value of ["Redeem", "", "{$.label|upper}"]) {
+      expect(problems(`<Component src="c.xml" confirmLabel="${value}"/>`)).toEqual([]);
+    }
+    expect(problems(`<Component src="c.xml" confirmLabel="{$.n|bogus}"/>`)[0]).toContain(
+      "has an unknown formatter 'bogus'",
     );
   });
 });

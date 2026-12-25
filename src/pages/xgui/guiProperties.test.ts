@@ -593,8 +593,9 @@ describe("focus and navigation fields (XGUI v2 step 3)", () => {
     "wrap",
     "tabStrip",
     "returnFocusTo",
+    "confirmLabel",
   ];
-  const ELEMENT_ONLY = ["selected", "confirmLabel", "hideWithMouse"];
+  const ELEMENT_ONLY = ["selected", "hideWithMouse"];
 
   for (const tag of ["Panel", "Text", "Glyph"] as const) {
     it(`${tag} exposes every focus attribute under the focus group`, () => {
@@ -606,8 +607,8 @@ describe("focus and navigation fields (XGUI v2 step 3)", () => {
   }
 
   it("a <Component> tag takes the navigation fields but not the element-only ones", () => {
-    // GUILoader's <Component> branch reads enabled, defaultFocus, focusable and
-    // ReadNavAttributes; selected/confirmLabel/hideWithMouse are XWidget-only.
+    // GUILoader's <Component> branch reads enabled, defaultFocus, focusable,
+    // confirmLabel and ReadNavAttributes; selected/hideWithMouse are XWidget-only.
     const names = new Set(fieldsForTag("Component").map((f) => f.name));
     for (const name of NAV) expect(names.has(name), name).toBe(true);
     for (const name of ELEMENT_ONLY) expect(names.has(name), name).toBe(false);
@@ -639,6 +640,33 @@ describe("focus and navigation fields (XGUI v2 step 3)", () => {
     expect(panelWrap?.options).toEqual(["horizontal", "vertical", "both"]);
     const textWrap = fieldsForTag("Text").find((f) => f.name === "wrap");
     expect(textWrap?.options).toEqual(["true", "false", "horizontal", "vertical", "both"]);
+  });
+});
+
+describe("enter field", () => {
+  it.each([
+    "Panel",
+    "Text",
+    "Glyph",
+    "PromptBar",
+    "Stack",
+    "List",
+    "Empty",
+  ] as const)("%s offers pop as a literal choice that can be cleared", (tag) => {
+    const enter = fieldsForTag(tag).filter((f) => f.name === "enter");
+    expect(enter).toHaveLength(1);
+    expect(enter[0].kind).toBe("enum");
+    expect(enter[0].options).toEqual(["pop"]);
+    expect(enter[0].literalOnly).toBe(true);
+    expect(enter[0].required).toBeUndefined();
+  });
+
+  it.each(["View", "Component", "GridLayout", "Prompt"] as const)("%s doesn't offer it", (tag) => {
+    expect(fieldsForTag(tag).map((f) => f.name)).not.toContain("enter");
+  });
+
+  it("clearing it removes the attribute", () => {
+    expect(withAttr({ id: "box", enter: "pop" }, "enter", "")).toEqual({ id: "box" });
   });
 });
 

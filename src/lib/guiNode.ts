@@ -12,8 +12,7 @@
  * rendering or UI.
  *
  * @see design/xgui_ta.md — "XML Elements", "Elements in more detail", and the
- *   worked `bag.xml` example, which the round-trip reproduces losslessly
- *   (modulo insignificant whitespace).
+ *   worked `bag.xml` example, which the round-trip reproduces losslessly.
  */
 
 /**
@@ -79,6 +78,20 @@ const GRID_CHILD_TAGS = new Set<GuiTag>(["Panel", "Text", "Component", "Glyph", 
 const GRID_PARENT_TAGS = new Set<GuiTag | null>(["Panel", "View", "Glyph"]);
 
 /**
+ * How an element's opening tag was spaced in its file, so an unedited save keeps
+ * attributes wrapped onto their own lines. Layout only: nothing reads it but
+ * {@link serializeGui}.
+ */
+export type TagSpacing = {
+  /** The column the tag's `<` sat in, which wrapped lines are indented relative to. */
+  column: number;
+  /** The whitespace before each attribute, by name; one that isn't here has one space. */
+  attrs: Record<string, string>;
+  /** The whitespace before the closing `>` or `/>`. */
+  close: string;
+};
+
+/**
  * A single element in a GUI component tree.
  *
  * - `nodeId` is an editor-internal handle, minted at parse/create time, stable
@@ -112,6 +125,8 @@ export type GuiNode = {
    * when there was none.
    */
   blankBefore?: true;
+  /** Absent when the tag is spaced as a new element's is: on one line, single spaces. */
+  tagSpacing?: TagSpacing;
   /** Root only: XML comments after the closing `</View>`. Absent when there are none. */
   afterComments?: string[];
 };
@@ -127,6 +142,20 @@ let nodeIdCounter = 0;
 export function mintNodeId(): string {
   nodeIdCounter += 1;
   return `n${nodeIdCounter}`;
+}
+
+/**
+ * `node` with its attributes replaced. An attribute that's gone takes its
+ * {@link TagSpacing} with it, so adding it again later puts it on the line before.
+ */
+export function withNodeAttrs(node: GuiNode, attrs: Record<string, string>): GuiNode {
+  if (!node.tagSpacing) return { ...node, attrs };
+  const kept = Object.entries(node.tagSpacing.attrs).filter(([name]) => name in attrs);
+  return {
+    ...node,
+    attrs,
+    tagSpacing: { ...node.tagSpacing, attrs: Object.fromEntries(kept) },
+  };
 }
 
 /** An error raised when XML cannot be parsed into a valid GuiNode tree. */
@@ -147,6 +176,7 @@ type Token =
       kind: "open";
       tag: string;
       attrs: Record<string, string>;
+      spacing?: TagSpacing;
       selfClosing: boolean;
       blankBefore: boolean;
     }
@@ -222,6 +252,7 @@ function tokenize(xml: string): Token[] {
     }
 
     // Opening (or self-closing) tag.
+    const column = i - (xml.lastIndexOf("\n", i) + 1);
     i += 1; // consume '<'
     if (!NAME_START.test(xml[i] ?? "")) throw new GuiParseError("Expected element name after '<'");
     const nameStart = i;
@@ -229,10 +260,18 @@ function tokenize(xml: string): Token[] {
     const tag = xml.slice(nameStart, i);
 
     const attrs: Record<string, string> = {};
+    const attrSpacing: Record<string, string> = {};
+    let close = "";
     while (true) {
+      const spaceStart = i;
       while (i < n && /\s/.test(xml[i])) i += 1;
+      // LF line breaks, as in comments.
+      const space = xml.slice(spaceStart, i).replace(/\r\n/g, "\n");
       if (i >= n) throw new GuiParseError(`Unterminated tag <${tag}>`);
-      if (xml[i] === ">" || (xml[i] === "/" && xml[i + 1] === ">")) break;
+      if (xml[i] === ">" || (xml[i] === "/" && xml[i + 1] === ">")) {
+        close = space;
+        break;
+      }
 
       // Attribute name.
       if (!NAME_START.test(xml[i])) {
@@ -264,6 +303,7 @@ function tokenize(xml: string): Token[] {
         throw new GuiParseError(`Duplicate attribute "${attrName}" in <${tag}>`);
       }
       attrs[attrName] = unescapeXml(rawValue);
+      if (space !== "" && space !== " ") attrSpacing[attrName] = space;
     }
 
     let selfClosing = false;
@@ -273,7 +313,9 @@ function tokenize(xml: string): Token[] {
     }
     if (xml[i] !== ">") throw new GuiParseError(`Malformed tag <${tag}>`);
     i += 1; // consume '>'
-    tokens.push({ kind: "open", tag, attrs, selfClosing, blankBefore });
+    const spaced = close !== "" || Object.keys(attrSpacing).length > 0;
+    const spacing = spaced ? { column, attrs: attrSpacing, close } : undefined;
+    tokens.push({ kind: "open", tag, attrs, spacing, selfClosing, blankBefore });
   }
 
   return tokens;
@@ -415,6 +457,15 @@ export function parseGui(xml: string): GuiNode {
       attrs: normalizeLegacyAttrs(tag, token.attrs),
       children: [],
     };
+    if (token.spacing) {
+      const { textColor, ...rest } = token.spacing.attrs;
+      // The migrated `textColor` keeps its place, so it keeps its spacing too.
+      const migrated = textColor !== undefined && !("color" in token.attrs);
+      node.tagSpacing = {
+        ...token.spacing,
+        attrs: migrated ? { ...rest, color: textColor } : rest,
+      };
+    }
     if (comments.length > 0) node.comments = comments;
     // The blank line, if any, sits before the first of the comments taken just before
     // this element (or before the element itself).
@@ -493,9 +544,21 @@ export function parseGui(xml: string): GuiNode {
 const INDENT = "  ";
 
 /**
+ * Whitespace from inside a tag, with its last line's indentation moved by `by` columns
+ * (never below none). Whitespace with no line break is unchanged.
+ */
+function shiftIndent(space: string, by: number): string {
+  if (by === 0 || !space.includes("\n")) return space;
+  if (by > 0) return space + " ".repeat(by);
+  return space.replace(new RegExp(` {0,${-by}}$`), "");
+}
+
+/**
  * Serialize a GuiNode tree back to XML text. Attributes are written back
  * verbatim (escaped only as needed for XML validity), comments are written where
- * they were parsed, and `nodeId` is omitted. A node with no children (and no
+ * they were parsed, and `nodeId` is omitted. A tag keeps the spacing it was loaded
+ * with ({@link TagSpacing}); its wrapped lines move sideways with the tag when that is
+ * written at another column, as after a move to another depth. A node with no children (and no
  * trailing comments) is written as a self-closing tag.
  */
 export function serializeGui(root: GuiNode): string {
@@ -507,18 +570,24 @@ export function serializeGui(root: GuiNode): string {
 
   function write(node: GuiNode, depth: number): void {
     const pad = INDENT.repeat(depth);
+    const spacing = node.tagSpacing;
+    const shift = spacing ? pad.length - spacing.column : 0;
     const attrs = Object.entries(node.attrs)
-      .map(([key, value]) => ` ${key}="${escapeXml(value)}"`)
+      .map(([key, value]) => {
+        const space = shiftIndent(spacing?.attrs[key] ?? " ", shift);
+        return `${space}${key}="${escapeXml(value)}"`;
+      })
       .join("");
+    const close = shiftIndent(spacing?.close ?? "", shift);
 
     if (node.blankBefore) lines.push("");
     writeComments(node.comments, pad);
     if (node.children.length === 0 && !node.trailingComments?.length) {
-      lines.push(`${pad}<${node.tag}${attrs}/>`);
+      lines.push(`${pad}<${node.tag}${attrs}${close}/>`);
       return;
     }
 
-    lines.push(`${pad}<${node.tag}${attrs}>`);
+    lines.push(`${pad}<${node.tag}${attrs}${close}>`);
     for (const child of node.children) write(child, depth + 1);
     writeComments(node.trailingComments, INDENT.repeat(depth + 1));
     lines.push(`${pad}</${node.tag}>`);

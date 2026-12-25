@@ -106,8 +106,7 @@ describe.skipIf(guiDir === null)("shipped GUI files", () => {
       const second = parseGui(saved);
       expect(shape(second)).toEqual(shape(first));
       // Byte-identical apart from line endings: the serializer writes LF, and a
-      // Windows checkout may have CRLF. If a hand-formatted file is ever added,
-      // this line is the one to relax to the shape check above.
+      // Windows checkout may have CRLF.
       expect(saved).toBe(text.replace(/\r\n/g, "\n"));
       expect(validateGui(first, { paletteNames, assets }).map((i) => i.message)).toEqual([]);
     },

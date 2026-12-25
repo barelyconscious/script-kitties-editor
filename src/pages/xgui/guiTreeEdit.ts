@@ -19,7 +19,7 @@
  *   (the element rules: View top-level, Component childless).
  */
 
-import { type GuiNode, type GuiTag, mintNodeId } from "../../lib/guiNode";
+import { type GuiNode, type GuiTag, mintNodeId, withNodeAttrs } from "../../lib/guiNode";
 import { staticAutoAxes } from "../../lib/guiValidate";
 import type { GuiFolder } from "./guiTree";
 
@@ -369,7 +369,7 @@ export function setNodeAttrs(
   attrs: Record<string, string>,
 ): GuiNode {
   if (root.nodeId === nodeId) {
-    return { ...root, attrs };
+    return withNodeAttrs(root, attrs);
   }
   let changed = false;
   const children = root.children.map((c) => {
@@ -533,7 +533,7 @@ export function adaptToParent(node: GuiNode, parent: GuiNode): GuiNode {
   } else {
     return node;
   }
-  return { ...node, attrs };
+  return withNodeAttrs(node, attrs);
 }
 
 /**
@@ -627,6 +627,7 @@ function cloneSubtreeFresh(node: GuiNode, usedIds: Set<string>): GuiNode {
     nodeId: mintNodeId(),
     tag: node.tag,
     attrs,
+    ...(node.tagSpacing && { tagSpacing: node.tagSpacing }),
     children: node.children.map((child) => cloneSubtreeFresh(child, usedIds)),
   };
 }

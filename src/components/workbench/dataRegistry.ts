@@ -110,3 +110,28 @@ export function hasDataPane(objectType: GameObjectType): boolean {
 export function selectById<T extends { id: string }>(records: readonly T[], id: string): T | null {
   return records.find((r) => r.id === id) ?? null;
 }
+
+/**
+ * What an open editor does with its record after a re-fetch:
+ *
+ *  - `"none"`: it matches the baseline, so this record didn't change or the change
+ *    is the editor's own save.
+ *  - `"adopt"`: it changed and there are no unsaved edits, so take it quietly.
+ *  - `"conflict"`: it changed under unsaved edits, so ask before replacing either.
+ *  - `"missing"`: it's gone from the file.
+ *
+ * `same` must ignore whatever a save normalizes. A plain compare would take the
+ * editor's own save for an outside change.
+ */
+export type ExternalRecordChange = "none" | "adopt" | "conflict" | "missing";
+
+export function classifyExternalRecord<T extends { id: string }>(
+  fetched: T | null,
+  baseline: T | null,
+  dirty: boolean,
+  same: (a: T, b: T) => boolean,
+): ExternalRecordChange {
+  if (!fetched) return "missing";
+  if (baseline && same(fetched, baseline)) return "none";
+  return dirty ? "conflict" : "adopt";
+}

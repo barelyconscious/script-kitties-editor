@@ -89,6 +89,27 @@ fn through_javascript(value: Value) -> Value {
     }
 }
 
+/// The watcher reports an edit only some time after the file's new time can be read.
+#[test]
+fn an_unreported_edit_to_the_creatures_is_read() {
+    let install = TempInstall::new("unreported");
+    let path = install.data_file("creatures.json");
+    let write = |name: &str, seconds: u64| {
+        let mut record = record_with_unknown_fields("creatures.json");
+        record["name"] = json!(name);
+        fs::write(&path, json!([record]).to_string()).unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    write("Before", 1_000);
+    let dal = install.dal();
+    *dal.watcher.lock().unwrap() = notify::recommended_watcher(|_| {}).unwrap();
+    assert_eq!(dal.get_creatures().unwrap()[0].name, "Before");
+    write("After", 2_000);
+    assert_eq!(dal.get_creatures().unwrap()[0].name, "After");
+}
+
 fn save_every_record(dal: &Dal, domain: &Domain) {
     let records = (domain.load)(dal);
     for record in records.as_array().unwrap() {

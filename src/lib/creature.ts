@@ -35,6 +35,36 @@ export function sameCreature(a: Creature, b: Creature): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** A creature as a save sends it: every base stat present, zero gains left out. */
+function normalizedForSave(creature: Creature): Creature {
+  // Start from the creature's own maps so a stat missing from CREATURE_STATS is kept.
+  const baseStats = { ...creature.baseStats };
+  for (const key of CREATURE_STATS) baseStats[key] ??= 0;
+  const statGainsPerLevel = Object.fromEntries(nonZeroStats(creature.statGainsPerLevel));
+  return { ...creature, baseStats, statGainsPerLevel };
+}
+
+/**
+ * Whether two creatures are the same record once saved. Unlike {@link sameCreature}
+ * it ignores what a round trip through the file changes: key order, the save's stat
+ * normalization, and the empty strings the backend leaves out.
+ */
+export function sameSavedCreature(a: Creature, b: Creature): boolean {
+  const saved = (creature: Creature) =>
+    JSON.stringify(
+      {
+        ...normalizedForSave(creature),
+        animationGroup: creature.animationGroup || undefined,
+        homeDiscipline: creature.homeDiscipline || undefined,
+      },
+      (_key, value) =>
+        value && typeof value === "object" && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)))
+          : value,
+    );
+  return saved(a) === saved(b);
+}
+
 /** Whether a sprite is a 32-px battle bake. The game derives a bake's name from the
  *  full-size sprite's, so a creature must never name the bake itself. */
 export function isBattleBake(sprite: string): boolean {
@@ -129,15 +159,7 @@ export function populationWithDraft(population: Creature[], draft: Creature | nu
  * the non-zero gains, so untouched stats don't churn the file.
  */
 export async function saveCreature(creature: Creature): Promise<void> {
-  // Start from the creature's own maps so a stat missing from CREATURE_STATS is kept.
-  const baseStats = { ...creature.baseStats };
-  for (const key of CREATURE_STATS) baseStats[key] ??= 0;
-
-  const statGainsPerLevel = Object.fromEntries(nonZeroStats(creature.statGainsPerLevel));
-
-  await invoke("save_creature", {
-    creature: { ...creature, baseStats, statGainsPerLevel },
-  });
+  await invoke("save_creature", { creature: normalizedForSave(creature) });
   // Notify open lists (e.g. the season editor's creature picker) to re-fetch.
   bumpEntityVersion("creatures");
 }

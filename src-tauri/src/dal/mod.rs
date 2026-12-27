@@ -98,7 +98,8 @@ pub struct Dal {
     pub(crate) abilities: Cache<(), Arc<Vec<Ability>>>,
     pub(crate) biograms: Cache<(), Arc<Vec<Biogram>>>,
     pub(crate) charms: Cache<(), Arc<Vec<Charm>>>,
-    pub(crate) creatures: Cache<(), Arc<Vec<Creature>>>,
+    // With the file time it was read at (see `get_creatures`).
+    pub(crate) creatures: Cache<(), (Option<i64>, Arc<Vec<Creature>>)>,
     pub(crate) dlcs: Cache<(), Arc<Vec<Dlc>>>,
     pub(crate) effects: Cache<(), Arc<Vec<Effect>>>,
     pub(crate) items: Cache<(), Arc<Vec<Item>>>,
@@ -136,7 +137,8 @@ impl Dal {
         let abilities: Cache<(), Arc<Vec<Ability>>> = Cache::builder().max_capacity(1).build();
         let biograms: Cache<(), Arc<Vec<Biogram>>> = Cache::builder().max_capacity(1).build();
         let charms: Cache<(), Arc<Vec<Charm>>> = Cache::builder().max_capacity(1).build();
-        let creatures: Cache<(), Arc<Vec<Creature>>> = Cache::builder().max_capacity(1).build();
+        let creatures: Cache<(), (Option<i64>, Arc<Vec<Creature>>)> =
+            Cache::builder().max_capacity(1).build();
         let dlcs: Cache<(), Arc<Vec<Dlc>>> = Cache::builder().max_capacity(1).build();
         let effects: Cache<(), Arc<Vec<Effect>>> = Cache::builder().max_capacity(1).build();
         let items: Cache<(), Arc<Vec<Item>>> = Cache::builder().max_capacity(1).build();
@@ -318,7 +320,7 @@ fn build_watcher(
     abilities: &Cache<(), Arc<Vec<Ability>>>,
     biograms: &Cache<(), Arc<Vec<Biogram>>>,
     charms: &Cache<(), Arc<Vec<Charm>>>,
-    creatures: &Cache<(), Arc<Vec<Creature>>>,
+    creatures: &Cache<(), (Option<i64>, Arc<Vec<Creature>>)>,
     dlcs: &Cache<(), Arc<Vec<Dlc>>>,
     effects: &Cache<(), Arc<Vec<Effect>>>,
     items: &Cache<(), Arc<Vec<Item>>>,

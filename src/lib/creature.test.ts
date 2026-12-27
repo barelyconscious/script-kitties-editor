@@ -5,6 +5,7 @@ import {
   isBattleBake,
   populationWithDraft,
   rarityProblem,
+  sameSavedCreature,
 } from "./creature";
 import { DEFAULT_REGISTRY } from "./registry";
 
@@ -57,6 +58,37 @@ describe("rarityProblem", () => {
 
   it("names a rarity that isn't on the list", () => {
     expect(rarityProblem("LEGENDARY", rarities)).toContain('"LEGENDARY" isn\'t in');
+  });
+});
+
+describe("sameSavedCreature", () => {
+  const base = creature("a", 10);
+
+  it("ignores what a save normalizes and the order of keys", () => {
+    const read = Object.fromEntries(
+      Object.entries({ ...base, baseStats: { luck: 0, attack: 10 } })
+        .filter(([key]) => key !== "animationGroup")
+        .reverse(),
+    ) as unknown as Creature;
+    const draft = { ...base, homeDiscipline: "", statGainsPerLevel: { attack: 0 } };
+    expect(sameSavedCreature(draft, read)).toBe(true);
+  });
+
+  it("sees every real change", () => {
+    const changes: Partial<Creature>[] = [
+      { rarity: "" },
+      { rarity: "RARE" },
+      { baseStats: { attack: 11 } },
+      { statGainsPerLevel: { attack: 0.5 } },
+      { animationGroup: "a.json" },
+      { baseAbilities: ["bite"] },
+      { abilitiesByLevel: [{ level: 2, abilitiesGained: [] }] },
+      { castAnimation: "x" } as Partial<Creature>,
+    ];
+    const plain = { ...base, rarity: undefined };
+    for (const change of changes) {
+      expect(sameSavedCreature(plain, { ...plain, ...change }), JSON.stringify(change)).toBe(false);
+    }
   });
 });
 

@@ -398,6 +398,42 @@ describe("an outside edit", () => {
     expect(failing).toEqual([]);
   });
 
+  it("just after our own save is asked about by a save already waiting", async () => {
+    await mount();
+    await edit({ name: "First" });
+    afterWrite = () => editOutside("cat", { description: "Theirs" });
+    const { done } = await saveUpToWrite();
+    await edit({ name: "Second" });
+    const waiting = target.save().catch(() => {});
+    // Newest first, so both saves end before the first one's refresh is answered.
+    while (pending.length > 0) {
+      pending.pop()?.release();
+      await settle();
+    }
+    await Promise.all([done, waiting]);
+    expect(backend.prompts).toBe(1);
+    expect([onDisk().name, onDisk().description]).toEqual(["First", "Theirs"]);
+  });
+
+  it("just after our own save is asked about when the save couldn't read it", async () => {
+    await mount();
+    await edit({ name: "First" });
+    const invoke = backend.invoke;
+    afterWrite = () => {
+      editOutside("cat", { description: "Theirs" });
+      backend.invoke = (command, args) =>
+        command === "get_creatures" ? Promise.reject("half written") : invoke(command, args);
+    };
+    await target.save();
+    await settle();
+    expect(target.dirty).toBe(false);
+    backend.invoke = invoke;
+    await edit({ name: "Second" });
+    await target.save().catch(() => {});
+    expect(backend.prompts).toBe(1);
+    expect([onDisk().name, onDisk().description]).toEqual(["First", "Theirs"]);
+  });
+
   it("is taken quietly when nothing is unsaved", async () => {
     await mount();
     editOutside("cat", { rarity: "RARE" });

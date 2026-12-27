@@ -270,8 +270,15 @@ export function CreatureTabProvider({ id, children }: { id: string; children: Re
       },
       write: () => saveRef.current(),
     });
-    if (outcome.kind === "written") mtimeSigRef.current = outcome.sig;
-    else if (outcome.kind === "cancelled") throw new SaveCancelled();
+    if (outcome.kind === "cancelled") throw new SaveCancelled();
+    if (outcome.kind !== "written") return;
+    // An outside edit can land just after the write, so the file's signature is this
+    // save's own only if the record still matches. The save has already worked, so a
+    // failed read doesn't fail it; the next save checks the record instead.
+    const after = await readCreatureFile().catch(() => null);
+    const found = after && selectById(after.creatures, id);
+    const change = classifyExternalRecord(found, savedRef.current, true, sameSavedCreature);
+    mtimeSigRef.current = after && change === "none" ? after.sig : CHANGED_OUTSIDE;
   }, [confirmConflict, id, setSaved]);
   // A save asked for during another waits for it, because the signature it checks
   // against moves only as that one ends. It then writes whatever is still unsaved, even

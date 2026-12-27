@@ -117,6 +117,7 @@ fn record_with_unknown_fields(file: &str) -> Value {
         "itemDropTable.json" => json!({ "rarity": "COMMON", "value": 1, "biomes": [] }),
         "items.json" => json!({ "itemTags": [] }),
         "packs.json" => json!({
+            "cost": 0,
             "slots": [{
                 "drawRules": { "seasons": { "s": 1.0 }, "mystery": 1.0 },
                 "mystery": [null]
@@ -179,6 +180,35 @@ fn a_creature_save_writes_its_rarity_as_sent() {
         let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved[0].get("rarity").cloned(), rarity.map(|r| json!(r)));
     }
+}
+
+/// A pack as an older editor wrote a free one: with no cost.
+const PACK_WITHOUT_COST: &str =
+    r#"[{ "id": "old", "name": "Old", "description": "", "sprite": "s.png", "slots": [] }]"#;
+
+#[test]
+fn a_pack_without_a_cost_loads_as_free() {
+    let install = TempInstall::new("pack-load");
+    fs::write(install.data_file("packs.json"), PACK_WITHOUT_COST).unwrap();
+    let packs = install.dal().get_packs().unwrap();
+    assert_eq!(packs.len(), 1);
+    assert_eq!(packs[0].cost, 0);
+}
+
+#[test]
+fn a_free_pack_is_saved_with_its_cost() {
+    let install = TempInstall::new("pack-save");
+    let path = install.data_file("packs.json");
+    fs::write(&path, PACK_WITHOUT_COST).unwrap();
+    let dal = install.dal();
+    let new = json!({ "id": "new", "name": "New", "description": "", "cost": 0, "slots": [] });
+    let old = serde_json::to_value(&dal.get_packs().unwrap()[0]).unwrap();
+    for pack in [new, old] {
+        dal.save_pack(serde_json::from_value(pack).unwrap()).unwrap();
+    }
+
+    let text = fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("\"cost\": 0").count(), 2, "{text}");
 }
 
 /// Truncated JSON, and valid JSON whose record lacks the fields every struct requires.

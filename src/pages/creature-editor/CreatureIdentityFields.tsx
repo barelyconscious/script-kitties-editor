@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { battleBakeHint, type Creature, isBattleBake } from "@/lib/creature";
+import { battleBakeHint, type Creature, isBattleBake, rarityProblem } from "@/lib/creature";
 import { useEnumValues } from "@/lib/registry";
 
 /**
@@ -36,6 +36,7 @@ export function CreatureIdentityFields({
   // surrounding host (dialog or pane) — same pattern as EntityFieldsForm.
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
   const rarities = useEnumValues("creatureRarities");
+  const rarityError = rarityProblem(creature.rarity, rarities);
   const set = <K extends keyof Creature>(key: K, value: Creature[K]) =>
     onChange({ ...creature, [key]: value });
 
@@ -75,7 +76,7 @@ export function CreatureIdentityFields({
             disabled={disabled}
             onValueChange={(value) => set("rarity", value)}
           >
-            <SelectTrigger id="creature-rarity">
+            <SelectTrigger id="creature-rarity" aria-invalid={!!rarityError}>
               <SelectValue placeholder="Choose rarity…" />
             </SelectTrigger>
             <SelectContent>
@@ -86,6 +87,7 @@ export function CreatureIdentityFields({
               ))}
             </SelectContent>
           </Select>
+          {rarityError && <p className="text-destructive text-xs">{rarityError}</p>}
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="creature-animation-group" className="text-xs">

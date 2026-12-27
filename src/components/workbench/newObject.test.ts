@@ -209,7 +209,7 @@ describe("makeDefault shapes", () => {
       animationGroup: "",
       description: "",
       aiController: "ai_default.lua",
-      rarity: "",
+      rarity: "COMMON",
       baseStats: {},
       baseAbilities: [],
       statGainsPerLevel: {},

@@ -246,6 +246,7 @@ fn default_creature_rarities() -> Vec<RegistryEntry> {
         entry("COMMON", "Common"),
         entry("UNCOMMON", "Uncommon"),
         entry("RARE", "Rare."),
+        entry("EPIC", "Epic"),
         entry("MYTHIC", "Mythic"),
     ]
 }
@@ -392,6 +393,17 @@ mod tests {
         // The frontend still gets them.
         let sent = serde_json::to_value(&registry).unwrap();
         assert_eq!(sent["modScales"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn creature_rarities_match_the_game_in_the_defaults_and_the_tracked_file() {
+        let tracked: Registry =
+            serde_json::from_str(include_str!("../../editor.registry.json")).unwrap();
+        for registry in [default_registry(), tracked] {
+            let values: Vec<_> =
+                registry.creature_rarities.iter().map(|r| r.value.as_str()).collect();
+            assert_eq!(values, ["COMMON", "UNCOMMON", "RARE", "EPIC", "MYTHIC"]);
+        }
     }
 
     #[test]

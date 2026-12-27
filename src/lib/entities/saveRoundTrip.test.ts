@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (command: string, args?: unknown) => invokeMock(command, args),
 }));
 
+import { createObject } from "@/components/workbench/newObject";
 import { loadCreatures, saveCreature } from "@/lib/creature";
 import { loadItemRows, saveItemRow } from "@/lib/items";
 import { CREATURE_STATS } from "@/lib/stats";
@@ -217,6 +218,26 @@ describe("clearing a field", () => {
     const [creature] = await loadCreatures();
     await saveCreature({ ...creature, statGainsPerLevel: { health: 0, attack: 2 } });
     expect(sent("save_creature").creature.statGainsPerLevel).toEqual({ attack: 2 });
+  });
+});
+
+describe("a creature's rarity", () => {
+  const savedCreature = () =>
+    JSON.parse(
+      JSON.stringify(invokeMock.mock.calls.find(([name]) => name === "save_creature")?.[1]),
+    ).creature;
+
+  it("is COMMON in the record a new creature saves", async () => {
+    invokeMock.mockResolvedValue([]);
+    await createObject("Creature", { id: "newcat", name: "New Cat" });
+    expect(savedCreature().rarity).toBe("COMMON");
+  });
+
+  it.each([{}, { rarity: "" }, { rarity: "LEGENDARY" }])("is saved as loaded: %j", async (own) => {
+    invokeMock.mockResolvedValue([{ ...structuredClone(SAMPLES.get_creatures), ...own }]);
+    const [creature] = await loadCreatures();
+    await saveCreature(creature);
+    expect(savedCreature()).toEqual({ ...SAMPLES.get_creatures, ...own });
   });
 });
 

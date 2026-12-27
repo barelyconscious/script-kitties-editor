@@ -35,6 +35,15 @@ const CREATURE_FILE_KINDS: readonly EntityKind[] = ["creatures"];
 // Matches no real signature, so the next save asks before it writes.
 const CHANGED_OUTSIDE = "changed outside";
 
+/**
+ * The creatures and their file's signature, read first so that the creatures are never
+ * older than it. The other way round, an edit between the two reads would go unnoticed.
+ */
+async function readCreatureFile(): Promise<{ creatures: Creature[]; sig: string }> {
+  const sig = await fetchDataMtimeSig(CREATURE_FILE_KINDS);
+  return { creatures: await loadCreatures(), sig };
+}
+
 export type CreatureTabLoadState =
   | { kind: "loading" }
   | { kind: "error"; message: string }
@@ -105,12 +114,8 @@ export function CreatureTabProvider({ id, children }: { id: string; children: Re
     let cancelled = false;
     setState({ kind: "loading" });
     setActiveStat(null);
-    Promise.all([
-      loadCreatures(),
-      invoke<Ability[]>("get_abilities"),
-      fetchDataMtimeSig(CREATURE_FILE_KINDS),
-    ])
-      .then(([creatures, abil, sig]) => {
+    Promise.all([readCreatureFile(), invoke<Ability[]>("get_abilities")])
+      .then(([{ creatures, sig }, abil]) => {
         if (cancelled) return;
         const found = creatures.find((c) => c.id === id) ?? null;
         if (!found) {
@@ -181,18 +186,14 @@ export function CreatureTabProvider({ id, children }: { id: string; children: Re
       return;
     }
     let cancelled = false;
-    Promise.all([
-      loadCreatures(),
-      invoke<Ability[]>("get_abilities"),
-      fetchDataMtimeSig(CREATURE_FILE_KINDS),
-    ])
-      .then(async ([creatures, abil, sig]) => {
+    Promise.all([readCreatureFile(), invoke<Ability[]>("get_abilities")])
+      .then(async ([{ creatures, sig }, abil]) => {
         if (cancelled) return;
         // The pickers and the chart's population always follow the fresh data —
         // they aren't part of this tab's draft, so no reconcile is needed.
         setPopulation(creatures);
         setAbilities(abil.map((a) => ({ id: a.id, name: a.name })));
-        await savingRef.current;
+        await savingRef.current?.catch(() => {});
         if (cancelled) return;
         const found = selectById(creatures, id);
         const baseline = savedRef.current;
@@ -202,9 +203,7 @@ export function CreatureTabProvider({ id, children }: { id: string; children: Re
         if (unsaved) {
           // The save guard compares signatures, so it would miss an outside edit whose
           // signature this tab already took for its own.
-          if (change !== "none" && sig === mtimeSigRef.current) {
-            mtimeSigRef.current = CHANGED_OUTSIDE;
-          }
+          if (change !== "none") mtimeSigRef.current = CHANGED_OUTSIDE;
           return;
         }
         mtimeSigRef.current = sig;
@@ -249,16 +248,19 @@ export function CreatureTabProvider({ id, children }: { id: string; children: Re
     const outcome = await guardedWrite({
       capturedSig: mtimeSigRef.current,
       fetchSig: () => fetchDataMtimeSig(CREATURE_FILE_KINDS),
-      confirmConflict: () => confirmConflict(id),
+      confirmConflict: async () => {
+        // Every creature shares the file, so it can change without this one changing.
+        const found = selectById(await loadCreatures(), id);
+        const change = classifyExternalRecord(found, savedRef.current, true, sameSavedCreature);
+        return change === "none" ? "overwrite" : confirmConflict(id);
+      },
       reload: async () => {
-        const [creatures, sig] = await Promise.all([
-          loadCreatures(),
-          fetchDataMtimeSig(CREATURE_FILE_KINDS),
-        ]);
+        const { creatures, sig } = await readCreatureFile();
         const found = creatures.find((c) => c.id === id) ?? null;
         mtimeSigRef.current = sig;
         setPopulation(creatures);
         if (!found) {
+          savedRef.current = null; // so a save waiting on this one doesn't bring it back
           setState({ kind: "notFound" });
           return;
         }
@@ -271,9 +273,27 @@ export function CreatureTabProvider({ id, children }: { id: string; children: Re
     if (outcome.kind === "written") mtimeSigRef.current = outcome.sig;
     else if (outcome.kind === "cancelled") throw new SaveCancelled();
   }, [confirmConflict, id, setSaved]);
+  // A save asked for during another waits for it, because the signature it checks
+  // against moves only as that one ends. It then writes whatever is still unsaved, even
+  // if the earlier save failed. Cancel at the earlier one's question covers it too.
   const guardedSave = useCallback(() => {
-    const saving = writeGuarded();
-    savingRef.current = saving.catch(() => {}); // the save bus reports a failure
+    const earlier = savingRef.current;
+    const saving = (async () => {
+      if (earlier) {
+        await earlier.catch((err) => {
+          if (err instanceof SaveCancelled) throw err;
+        });
+        const [draft, baseline] = [draftRef.current, savedRef.current];
+        // After a Reload the draft still holds the discarded edits until the revert.
+        if (pendingAdopt.current || !draft || !baseline || sameCreature(draft, baseline)) return;
+      }
+      await writeGuarded();
+    })();
+    savingRef.current = saving;
+    const finish = () => {
+      if (savingRef.current === saving) savingRef.current = null;
+    };
+    saving.then(finish, finish);
     return saving;
   }, [writeGuarded]);
   useSaveTarget({

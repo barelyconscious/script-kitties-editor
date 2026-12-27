@@ -6,7 +6,7 @@
  */
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Creature } from "@/lib/creature";
+import { type Creature, saveCreature } from "@/lib/creature";
 import { bumpEntityVersion } from "@/lib/entities/dataVersion";
 
 type Pending = { command: string; release: () => void };
@@ -53,8 +53,6 @@ function asBackendSends(record: Creature): Creature {
 }
 
 let disk: { records: Creature[]; mtime: number };
-/** The backend's list cache, which only a save or the watcher refreshes. */
-let cache: Creature[] | null;
 let pending: Pending[];
 let holding: boolean;
 /** Runs as a save's write lands, before anything else can read the file. */
@@ -63,14 +61,13 @@ let afterWrite: (() => void) | null;
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 /** Lets React and every promise chain settle without releasing a held response. */
 const settle = async () => {
-  for (let i = 0; i < 6; i++) await tick();
+  for (let i = 0; i < 8; i++) await tick();
 };
 
 function respond(command: string, args?: unknown): unknown {
   switch (command) {
     case "get_creatures":
-      cache ??= structuredClone(disk.records);
-      return structuredClone(cache);
+      return structuredClone(disk.records);
     case "get_abilities":
       return [];
     case "get_data_mtimes":
@@ -82,7 +79,6 @@ function respond(command: string, args?: unknown): unknown {
         records: disk.records.map((c) => (c.id === saved.id ? saved : c)),
         mtime: disk.mtime + 1,
       };
-      cache = structuredClone(disk.records);
       afterWrite?.();
       return undefined;
     }
@@ -99,7 +95,6 @@ function editOutside(id: string, change: Partial<Creature>) {
   };
 }
 function watcherEvent() {
-  cache = null;
   bumpEntityVersion("creatures");
 }
 
@@ -153,7 +148,11 @@ async function mount() {
       ),
     ),
   );
-  unmount = () => root.unmount();
+  unmount = () => {
+    // Stops the timer that groups edits, which could fire after the window stub is gone.
+    undo.commit();
+    root.unmount();
+  };
   await settle();
   expect(tab.draft?.name).toBe("Cat");
 }
@@ -188,7 +187,6 @@ async function saveUpToWrite() {
 
 function reset() {
   disk = { records: [asBackendSends(CAT), asBackendSends(DOG)], mtime: 1 };
-  cache = null;
   pending = [];
   holding = false;
   afterWrite = null;
@@ -225,7 +223,7 @@ type Order = { refresh: "asked" | "reversed"; guardAt: number; eventAt: number }
 
 /**
  * The orders a finished write can be followed by. Its own version bump starts a refresh
- * of three reads, the save reads the new mtime, and the watcher's event starts a second
+ * of three reads, two at once and the list after its mtime, the save reads the new mtime, and the watcher's event starts a second
  * refresh. `guardAt` and `eventAt` count the refresh responses released before the mtime
  * read's response and before the event.
  */
@@ -241,7 +239,7 @@ async function saveInOrder(order: Order, afterSaveStarts?: () => Promise<void>) 
   // The save asks for the mtime after its bump has started the refresh.
   const guard = pending.pop() as Pending;
   expect(guard.command).toBe("get_data_mtimes");
-  expect(pending).toHaveLength(3);
+  expect(pending).toHaveLength(2);
   await afterSaveStarts?.();
   let guardWaiting = true;
   for (let released = 0; released <= 6; released++) {
@@ -305,6 +303,56 @@ describe("a creature tab's own save", () => {
       return between === "Second,First" && undone === "First,Second" && undo.canUndo;
     });
     expect(failing).toEqual([]);
+    expect(backend.prompts).toBe(0);
+  });
+
+  it("never asks when more saves and typing follow before it ends", async () => {
+    await mount();
+    await edit({ name: "First" });
+    holding = true;
+    const first = target.save();
+    await settle();
+    pending.shift()?.release();
+    await settle();
+    expect(pending.map((p) => p.command)).toEqual(["save_creature"]);
+    const second = target.save();
+    await edit({ name: "Second" });
+    const third = target.save();
+    await settle();
+    // Answers anything a later save asked for before the first one's write.
+    while (pending.length > 1) {
+      pending.pop()?.release();
+      await settle();
+    }
+    await releaseAll();
+    await Promise.all([first, second, third]);
+    await settle();
+    expect(backend.prompts).toBe(0);
+    expect(onDisk().name).toBe("Second");
+    expect([target.dirty, undo.canUndo]).toEqual([false, true]);
+  });
+
+  it("doesn't write again for a second save with nothing new", async () => {
+    await mount();
+    await edit({ name: "Mine" });
+    await Promise.all([target.save(), target.save()]);
+    expect(onDisk().name).toBe("Mine");
+    expect(disk.mtime).toBe(2);
+    expect(backend.prompts).toBe(0);
+  });
+
+  it("doesn't stop a second save by failing", async () => {
+    await mount();
+    await edit({ name: "Mine" });
+    const invoke = backend.invoke;
+    backend.invoke = (command, args) => {
+      if (command !== "save_creature") return invoke(command, args);
+      backend.invoke = invoke;
+      return Promise.reject("disk full");
+    };
+    const [first, second] = await Promise.allSettled([target.save(), target.save()]);
+    expect([first.status, second.status]).toEqual(["rejected", "fulfilled"]);
+    expect(onDisk().name).toBe("Mine");
     expect(backend.prompts).toBe(0);
   });
 
@@ -381,6 +429,87 @@ describe("an outside edit", () => {
     expect(onDisk().name).toBe(written);
   });
 
+  it.each([
+    ["cancel", "Mine", "Theirs", ["rejected", "rejected"]],
+    ["reload", "Theirs", "Theirs", ["fulfilled", "fulfilled"]],
+    ["overwrite", "Mine", "Mine", ["fulfilled", "fulfilled"]],
+  ] as const)("is asked about once for two saves at once: %s", async (choice, shown, written, ends) => {
+    await mount();
+    await edit({ name: "Mine" });
+    editOutside("cat", { name: "Theirs" });
+    backend.choice = choice;
+    const saves = await Promise.allSettled([target.save(), target.save()]);
+    await settle();
+    expect(saves.map((s) => s.status)).toEqual(ends);
+    expect(backend.prompts).toBe(1);
+    expect([tab.draft?.name, onDisk().name]).toEqual([shown, written]);
+
+    // Neither answer carries over to a later save.
+    backend.choice = "overwrite";
+    await edit({ name: "Later" });
+    await target.save();
+    expect(onDisk().name).toBe("Later");
+  });
+
+  it.each([
+    ["saved in another tab", () => saveCreature({ ...DOG, name: "Rex" })],
+    [
+      "changed outside",
+      async () => {
+        editOutside("dog", { name: "Rex" });
+        watcherEvent();
+      },
+    ],
+    ["changed outside and not reported yet", async () => editOutside("dog", { name: "Rex" })],
+  ])("to another creature, %s, isn't asked about under unsaved edits", async (_how, change) => {
+    await mount();
+    await edit({ name: "Mine" });
+    await change();
+    await settle();
+    expect(tab.draft?.name).toBe("Mine");
+    await target.save();
+    expect(backend.prompts).toBe(0);
+    expect([onDisk().name, onDisk("dog").name]).toEqual(["Mine", "Rex"]);
+  });
+
+  it("is still asked about after another creature changes too", async () => {
+    await mount();
+    await edit({ name: "Mine" });
+    editOutside("cat", { name: "Theirs" });
+    watcherEvent();
+    await settle();
+    await saveCreature({ ...DOG, name: "Rex" });
+    await settle();
+    await target.save().catch(() => {});
+    expect(backend.prompts).toBe(1);
+    expect(onDisk().name).toBe("Theirs");
+  });
+
+  it("is never overwritten unasked, wherever it lands in a refresh", async () => {
+    // The refresh has three reads, so the edit can land before, between or after them.
+    for (const reads of [0, 1, 2, 3]) {
+      reset();
+      await mount();
+      holding = true;
+      const dogSaved = saveCreature({ ...DOG, name: "Rex" });
+      pending.shift()?.release();
+      await dogSaved;
+      await settle();
+      for (let i = 0; i < reads; i++) {
+        pending.shift()?.release();
+        await settle();
+      }
+      editOutside("cat", { description: "Theirs" });
+      await releaseAll();
+      holding = false;
+      await edit({ name: "Mine" });
+      await target.save().catch(() => {});
+      expect([reads, onDisk().description]).toEqual([reads, "Theirs"]);
+      unmount();
+      await settle();
+    }
+  });
+
   it("to another creature keeps this one's undo history and asks nothing", async () => {
     await mount();
     await edit({ name: "Mine" });
@@ -395,6 +524,18 @@ describe("an outside edit", () => {
     await target.save();
     expect(backend.prompts).toBe(0);
     expect([onDisk().name, onDisk("dog").name]).toEqual(["Mine again", "Rex"]);
+  });
+
+  it("that removes the creature isn't undone by a second save after Reload", async () => {
+    await mount();
+    await edit({ name: "Mine" });
+    disk = { records: [asBackendSends(DOG)], mtime: 2 };
+    backend.choice = "reload";
+    await Promise.all([target.save(), target.save()]);
+    await settle();
+    expect(tab.state.kind).toBe("notFound");
+    expect(disk.mtime).toBe(2);
+    expect(backend.prompts).toBe(1);
   });
 
   it("that removes the creature is shown, and undone when it comes back", async () => {

@@ -241,6 +241,17 @@ describe("a creature's rarity", () => {
   });
 });
 
+describe("a pack's cost", () => {
+  it("is 0 in the record a new pack saves", async () => {
+    invokeMock.mockResolvedValue([]);
+    await createObject("Pack", { id: "freebie", name: "Freebie" });
+    const { pack } = JSON.parse(
+      JSON.stringify(invokeMock.mock.calls.find(([name]) => name === "save_pack")?.[1]),
+    );
+    expect(pack.cost).toBe(0);
+  });
+});
+
 const dataDir = findGameDataDir();
 
 describe.skipIf(!dataDir)("shipped data", () => {

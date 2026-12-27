@@ -29,8 +29,9 @@ export type Pack = {
   name: string;
   description: string;
   sprite?: string;
-  /** The gacha price of this pack. Defaults to 0 (free); the backend omits it when 0. */
-  cost?: number;
+  /** The gacha price of this pack, 0 when it's free. Always written: the game refuses
+   *  a pack without one. */
+  cost: number;
   slots: PackSlot[];
 };
 

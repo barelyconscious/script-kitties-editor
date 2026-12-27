@@ -296,7 +296,7 @@ function PackEditor({ id }: { id: string }) {
             <IntegerInput
               id="pack-cost"
               min={0}
-              value={draft.cost ?? 0}
+              value={draft.cost}
               onValue={(cost) => setDraft({ ...draft, cost })}
             />
           </div>

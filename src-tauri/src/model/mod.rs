@@ -229,10 +229,11 @@ pub struct Creature {
     pub animation_group: String,
     pub description: String,
     pub ai_controller: String, // shoulda been script
-    // Gacha rarity (a Registry `rarities` value). Optional so pre-existing
-    // creatures.json entries deserialize and script-less round-trips stay clean.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub rarity: String,
+    // Gacha rarity (a Registry `creatureRarities` value). The game needs one, so the
+    // editor shows a missing or unknown rarity as a problem, and a save writes back
+    // what the file had: an empty rarity stays empty and a missing one stays missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rarity: Option<String>,
     // The creature's home discipline (a Discipline name such as `ROGUE`), which the
     // game reads from creatures.json for talents (E9-2). Optional and skipped when
     // empty for the same reason as `animation_group`.

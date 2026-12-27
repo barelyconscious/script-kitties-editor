@@ -163,6 +163,24 @@ fn unknown_fields_survive_a_save_in_every_domain() {
     }
 }
 
+#[test]
+fn a_creature_save_writes_its_rarity_as_sent() {
+    let install = TempInstall::new("rarity");
+    let path = install.data_file("creatures.json");
+    let dal = install.dal();
+    for rarity in [None, Some(""), Some("COMMON"), Some("EPIC"), Some("LEGENDARY")] {
+        fs::write(&path, "[]").unwrap();
+        let mut creature = record_with_unknown_fields("creatures.json");
+        if let Some(rarity) = rarity {
+            creature["rarity"] = json!(rarity);
+        }
+        dal.save_creature(serde_json::from_value(creature).unwrap()).unwrap();
+
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved[0].get("rarity").cloned(), rarity.map(|r| json!(r)));
+    }
+}
+
 /// Truncated JSON, and valid JSON whose record lacks the fields every struct requires.
 const MALFORMED: [&str; 2] = ["[\n    { \"id\": \"keep\"", "[{ \"mystery\": 1 }]\n"];
 

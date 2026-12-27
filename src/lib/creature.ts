@@ -18,8 +18,9 @@ export type Creature = {
   description: string;
   /** Mislabelled in the data — it's the creature's script, not an "ai controller". */
   aiController: string;
-  /** Gacha rarity (a Registry `creatureRarities` value). Empty when unset. */
-  rarity: string;
+  /** Gacha rarity (a Registry `creatureRarities` value). The game needs one, but a
+   *  file can lack it; {@link rarityProblem} reports that. */
+  rarity?: string;
   /** Home discipline (a Discipline name, e.g. `ROGUE`) the game uses for talents.
    *  Kept so saving a creature doesn't drop it; no form field yet. */
   homeDiscipline?: string;
@@ -43,6 +44,13 @@ export function isBattleBake(sprite: string): boolean {
 /** What the user must do by hand before the game accepts new or changed creature art. */
 export function battleBakeHint(id: string): string {
   return `After adding or changing this creature's art, run "python tools/art/battle.py bake ${id || "<id>"}" in the game repo, or the game won't start.`;
+}
+
+/** What's wrong with a creature's rarity, or null when it's one of `rarities`. */
+export function rarityProblem(rarity: string | undefined, rarities: string[]): string | null {
+  if (!rarity) return "No rarity set. The game won't start until this creature has one.";
+  if (rarities.includes(rarity)) return null;
+  return `"${rarity}" isn't in the Registry's creature rarities. The game won't start if it doesn't know a creature's rarity.`;
 }
 
 /** Highest level we project to in the progression chart / previews. */

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { battleBakeHint, type Creature, isBattleBake, populationWithDraft } from "./creature";
+import {
+  battleBakeHint,
+  type Creature,
+  isBattleBake,
+  populationWithDraft,
+  rarityProblem,
+} from "./creature";
+import { DEFAULT_REGISTRY } from "./registry";
 
 function creature(id: string, attack: number): Creature {
   return {
@@ -32,6 +39,24 @@ describe("battle bakes", () => {
       `After adding or changing this creature's art, run "python tools/art/battle.py bake bitlynx" in the game repo, or the game won't start.`,
     );
     expect(battleBakeHint("")).toContain("battle.py bake <id>");
+  });
+});
+
+describe("rarityProblem", () => {
+  const rarities = DEFAULT_REGISTRY.creatureRarities.map((r) => r.value);
+
+  it("accepts every rarity the game has, EPIC included", () => {
+    expect(rarities).toEqual(["COMMON", "UNCOMMON", "RARE", "EPIC", "MYTHIC"]);
+    for (const rarity of rarities) expect(rarityProblem(rarity, rarities), rarity).toBeNull();
+  });
+
+  it("reports a missing or empty rarity", () => {
+    expect(rarityProblem(undefined, rarities)).toContain("No rarity set");
+    expect(rarityProblem("", rarities)).toContain("No rarity set");
+  });
+
+  it("names a rarity that isn't on the list", () => {
+    expect(rarityProblem("LEGENDARY", rarities)).toContain('"LEGENDARY" isn\'t in');
   });
 });
 

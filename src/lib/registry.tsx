@@ -95,7 +95,7 @@ export const DEFAULT_REGISTRY: Registry = {
   rarities: ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "UNIQUE"].map(v),
   biomes: ["DESERT", "FOREST", "MOUNTAINS", "PLAINS", "SWAMP"].map(v),
   elements: ["PHYSICAL", "FIRE", "WATER", "ELECTRIC", "POISON", "FROST", "SHADOW"].map(v),
-  creatureRarities: ["COMMON", "UNCOMMON", "RARE", "MYTHIC"].map(v),
+  creatureRarities: ["COMMON", "UNCOMMON", "RARE", "EPIC", "MYTHIC"].map(v),
   surfaces: ["BURNING", "WET", "ELECTRIFIED", "POISONED", "FROZEN"].map(v),
   combatMods: [
     "ABILITY_AP_COST",

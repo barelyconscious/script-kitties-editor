@@ -209,6 +209,10 @@
       "description": "A rare creature card."
     },
     {
+      "value": "EPIC",
+      "description": "A very rare creature card."
+    },
+    {
       "value": "MYTHIC",
       "description": "A premium rare creature card."
     }

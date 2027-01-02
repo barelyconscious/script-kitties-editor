@@ -221,12 +221,11 @@ describe("clearing a field", () => {
   });
 });
 
-describe("a creature's rarity", () => {
-  const savedCreature = () =>
-    JSON.parse(
-      JSON.stringify(invokeMock.mock.calls.find(([name]) => name === "save_creature")?.[1]),
-    ).creature;
+const savedCreature = () =>
+  JSON.parse(JSON.stringify(invokeMock.mock.calls.find(([name]) => name === "save_creature")?.[1]))
+    .creature;
 
+describe("a creature's rarity", () => {
   it("is COMMON in the record a new creature saves", async () => {
     invokeMock.mockResolvedValue([]);
     await createObject("Creature", { id: "newcat", name: "New Cat" });
@@ -238,6 +237,26 @@ describe("a creature's rarity", () => {
     const [creature] = await loadCreatures();
     await saveCreature(creature);
     expect(savedCreature()).toEqual({ ...SAMPLES.get_creatures, ...own });
+  });
+});
+
+describe("a creature's collectible and immovable", () => {
+  it("are true and absent in the record a new creature saves", async () => {
+    invokeMock.mockResolvedValue([]);
+    await createObject("Creature", { id: "newcat", name: "New Cat" });
+    expect(savedCreature().collectible).toBe(true);
+    expect(savedCreature()).not.toHaveProperty("immovable");
+  });
+
+  it.each([
+    {},
+    { collectible: false, immovable: true },
+    { collectible: true, immovable: false },
+  ])("are saved as loaded after an unrelated edit: %j", async (own) => {
+    invokeMock.mockResolvedValue([{ ...structuredClone(SAMPLES.get_creatures), ...own }]);
+    const [creature] = await loadCreatures();
+    await saveCreature({ ...creature, name: "Edited" });
+    expect(savedCreature()).toEqual({ ...SAMPLES.get_creatures, ...own, name: "Edited" });
   });
 });
 

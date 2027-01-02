@@ -313,6 +313,7 @@ const CREATURE_DESCRIPTOR: CreationDescriptor<Creature> = {
     description: "",
     aiController: script ?? CREATURE_DEFAULT_SCRIPT,
     rarity: "COMMON",
+    collectible: true,
     baseStats: {},
     baseAbilities: [],
     statGainsPerLevel: {},

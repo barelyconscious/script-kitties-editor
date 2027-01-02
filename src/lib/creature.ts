@@ -24,6 +24,9 @@ export type Creature = {
   /** Home discipline (a Discipline name, e.g. `ROGUE`) the game uses for talents.
    *  Kept so saving a creature doesn't drop it; no form field yet. */
   homeDiscipline?: string;
+  /** The game needs this on every creature, but a file can lack it. A save keeps what
+   *  the file had, and no form field edits it yet. */
+  collectible?: boolean;
   baseStats: Record<string, number>;
   baseAbilities: string[];
   statGainsPerLevel: Record<string, number>;
